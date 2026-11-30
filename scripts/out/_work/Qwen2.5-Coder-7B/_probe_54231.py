@@ -1,0 +1,33 @@
+def longest_palindrome(s):
+    def expand_around_center(left, right):
+        while left >= 0 and right < len(s) and s[left] == s[right]:
+            left -= 1
+            right += 1
+        return s[left + 1:right]
+
+    if not s:
+        return ""
+
+    longest = ""
+    for i in range(len(s)):
+        # Odd length palindromes
+        palindrome1 = expand_around_center(i, i)
+        # Even length palindromes
+        palindrome2 = expand_around_center(i, i + 1)
+        # Update the longest palindrome found
+        longest = max(longest, palindrome1, palindrome2, key=len)
+
+    return longest
+
+import json as _j
+_cases = [("babad",("bab","aba")),("cbbd","bb"),("a","a"),("aba","aba"),
+          ("forgeeksskeegfor","geeksskeeg"),("ac",("a","c"))]
+_out = []
+for _s, _want in _cases:
+    try:
+        _got = longest_palindrome(_s)
+    except Exception as _e:
+        _out.append({"s":_s,"err":str(_e),"ok":False}); continue
+    _ok = (_got == _want) if isinstance(_want, str) else (_got in _want)
+    _out.append({"s":_s,"got":_got,"want":_want,"ok":_ok})
+print("RESULT::" + _j.dumps(_out, ensure_ascii=False))

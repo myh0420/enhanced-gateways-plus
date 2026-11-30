@@ -1,0 +1,393 @@
+{
+  "host": "127.0.0.1",
+  "port": 8799,
+  "log_path": "logs/video-gateway.log",
+  "output_dir": "outputs/videos",
+  "key_stats_path": "video-key-stats.json",
+  "default_model": "cogvideox-flash",
+  "default_seconds": 5,
+  "default_resolution": "720P",
+  "default_aspect_ratio": "16:9",
+  "submit_timeout_sec": 240,
+  "poll_timeout_sec": 60,
+  "poll_interval_sec": 15,
+  "task_max_wait_sec": 3600,
+  "queue_full_retry": 3,
+  "queue_full_wait_sec": 30,
+  "cooldown_seconds": {
+    "rate_limited": 60,
+    "server_error": 30,
+    "auth_error": 3600,
+    "queue_full": 120,
+    "invalid_request": 60
+  },
+  "reference_image": {
+    "_note": "首尾帧/参考图预处理: 只压超标的 base64 (data URI 或裸 base64)。http(s) URL 由上游自己下载, 不动。",
+    "compress": true,
+    "max_kb": 700,
+    "max_side": 2048,
+    "format": "jpeg",
+    "quality_start": 90,
+    "quality_min": 58
+  },
+  "delivery_default": "auto",
+  "_delivery_comment": "投递模式默认值: auto(按预算决定同步/异步) / sync(必等) / async(立即 202)",
+  "idempotency_ttl_hours": 24,
+  "_idempotency_comment": "同一 task_id 的幂等窗口(小时): 窗口内重复提交直接返回既有任务, 不重跑上游",
+  "async_callback": {
+    "enabled": true,
+    "comment": "视频回调已启用（2026-11-26）：POST /v1/videos 带 sync_callback_url 时，终态 POST 回调用方；不带回调字段的调用方行为不变（提交+轮询）",
+    "sync_budget_sec": 45,
+    "sync_budget_cap_sec": 300,
+    "retry_seconds": [
+      1,
+      5,
+      15,
+      60
+    ],
+    "push_timeout_sec": 60,
+    "max_inline_bytes": 0,
+    "inline_video": false,
+    "poll_ttl_hours": 24,
+    "allow_private_callback": true
+  },
+  "_keyframe_drop_comment": "Agnes 关键帧模式画幅跟随输入图，上游拒绝显式 aspect_ratio；开启后网关在 keyframe 模式下剥掉该参数（text 模式保留）",
+  "groups": [
+    {
+      "name": "zhipu-video",
+      "_note": "智谱 CogVideoX-Flash: 官方免费文生视频, 固定 5s. 提交 POST /videos/generations, 轮询 GET /async-result/{id}. 高峰期常返回 429「访问量过大」——网关按 rate_limited 冷却后自动切下一个上游, 错峰(清晨)成功率最高.",
+      "shared_daily_limit": 0,
+      "base_url": "https://open.bigmodel.cn/api/paas/v4",
+      "endpoint": "/videos/generations",
+      "api_key_env": "ZHIPU_API_KEY",
+      "credentials": [
+        {
+          "id": "k0",
+          "value": "ref:zhipu#1",
+          "order": 1,
+          "fallback_to_next_model": true
+        },
+        {
+          "id": "k1",
+          "value": "ref:zhipu#0",
+          "order": 2,
+          "fallback_to_next_model": true
+        }
+      ],
+      "poll": {
+        "mode": "path",
+        "url": "https://open.bigmodel.cn/api/paas/v4/async-result/{id}",
+        "status_path": "task_status",
+        "done_values": [
+          "SUCCESS"
+        ],
+        "fail_values": [
+          "FAIL"
+        ],
+        "url_path": "video_result[0].url"
+      },
+      "members": [
+        {
+          "model": "cogvideox-flash",
+          "order": 1,
+          "seconds": {
+            "min": 5,
+            "max": 5
+          },
+          "resolutions": [
+            "720P",
+            "1080P"
+          ],
+          "aspect_ratios": [
+            "16:9"
+          ],
+          "request_overrides": {
+            "drop": [
+              "mode",
+              "seconds",
+              "aspect_ratio",
+              "_size_pixel"
+            ],
+            "set": {
+              "quality": "speed",
+              "with_audio": false,
+              "fps": 30,
+              "size": {
+                "source": "_size_pixel",
+                "default": "1280x720",
+                "values": {
+                  "720P": "1280x720",
+                  "1080P": "1920x1080",
+                  "1K": "1920x1080",
+                  "2K": "1920x1080"
+                }
+              }
+            }
+          },
+          "capabilities": [
+            "video"
+          ],
+          "max_seconds": 5,
+          "max_pixels": 2073600,
+          "supports_negative_prompt": true
+        }
+      ],
+      "enabled": false,
+      "accept_capabilities": [
+        "video"
+      ],
+      "_user_disabled": true
+    },
+    {
+      "name": "agnes-video",
+      "keyframe_drop_aspect_ratio": true,
+      "_note": "Agnes agnes-video-2.5-flash: 免费但队列常满(503 video_queue_full). 提交 POST /videos, 轮询 GET /agnesapi?video_id=. 正确参数: mode=text、seconds 传字符串、size=720P.",
+      "shared_daily_limit": 0,
+      "base_url": "https://apihub.agnes-ai.com/v1",
+      "endpoint": "/videos",
+      "api_key_env": "AGNES_API_KEY",
+      "credentials": [
+        {
+          "id": "k0",
+          "value": "ref:agnes#0",
+          "order": 1,
+          "fallback_to_next_model": true
+        },
+        {
+          "id": "k1",
+          "value": "ref:agnes#2",
+          "order": 2,
+          "fallback_to_next_model": true
+        },
+        {
+          "id": "k2",
+          "value": "ref:agnes#1",
+          "order": 3,
+          "fallback_to_next_model": true
+        }
+      ],
+      "poll": {
+        "mode": "query",
+        "url": "https://apihub.agnes-ai.com/agnesapi",
+        "params": {
+          "video_id": "{id}",
+          "model_name": "{model}"
+        },
+        "status_path": "status",
+        "done_values": [
+          "success",
+          "completed",
+          "succeed"
+        ],
+        "fail_values": [
+          "failed",
+          "error",
+          "fail",
+          "failed_permanent"
+        ],
+        "url_path": "video_url"
+      },
+      "members": [
+        {
+          "model": "agnes-video-2.5-flash",
+          "order": 10,
+          "seconds": {
+            "min": 4,
+            "max": 12
+          },
+          "resolutions": [
+            "720P",
+            "1080P"
+          ],
+          "aspect_ratios": [
+            "16:9",
+            "9:16",
+            "1:1"
+          ],
+          "capabilities": [
+            "video"
+          ],
+          "max_seconds": 12,
+          "max_pixels": 2073600
+        }
+      ],
+      "accept_capabilities": [
+        "video"
+      ]
+    },
+    {
+      "name": "novai-video",
+      "_note": "NovAI CogVideoX-Flash: 免费视频(免费层, 免扣款). 提交 POST /v1/video/generations, 轮询 GET /v1/video/generations/{id}. 提交返回 id, 轮询看 task_status==SUCCESS, 视频URL在 video_result[0].url. 与智谱同源换皮; 高峰常 429 'Free video model is busy (upstream concurrency cap)' —— 被 is_queue_full 的 busy 规则命中, 网关自动重试(qf_retry). 请求体经 request_overrides 只发 model/prompt/duration(duration 由 seconds 映射成整数).",
+      "shared_daily_limit": 0,
+      "base_url": "https://aiapi-pro.com/v1",
+      "endpoint": "/video/generations",
+      "api_key_env": "NOVAI_API_KEY",
+      "credentials": [
+        {
+          "id": "main",
+          "value": "ref:novai#0",
+          "order": 0,
+          "fallback_to_next_model": true
+        }
+      ],
+      "poll": {
+        "mode": "path",
+        "url": "https://aiapi-pro.com/v1/video/generations/{id}",
+        "status_path": "task_status",
+        "done_values": [
+          "SUCCESS"
+        ],
+        "fail_values": [
+          "FAILED",
+          "ERROR",
+          "EXPIRED"
+        ],
+        "url_path": "video_result[0].url"
+      },
+      "members": [
+        {
+          "model": "cogvideox-flash",
+          "order": 20,
+          "seconds": {
+            "min": 4,
+            "max": 6
+          },
+          "resolutions": [
+            "720P"
+          ],
+          "aspect_ratios": [
+            "16:9"
+          ],
+          "request_overrides": {
+            "drop": [
+              "mode",
+              "size",
+              "_size_pixel",
+              "aspect_ratio",
+              "seconds"
+            ],
+            "rename": {},
+            "set": {
+              "duration": {
+                "source": "seconds",
+                "default": 5,
+                "values": {
+                  "4": 4,
+                  "5": 5,
+                  "6": 6,
+                  "7": 7,
+                  "8": 8,
+                  "9": 9,
+                  "10": 10,
+                  "11": 11,
+                  "12": 12
+                }
+              }
+            }
+          },
+          "capabilities": [
+            "video"
+          ],
+          "max_seconds": 6,
+          "max_pixels": 921600
+        }
+      ],
+      "enabled": false,
+      "accept_capabilities": [
+        "video"
+      ]
+    },
+    {
+      "name": "local-comfyui-wan",
+      "_note": "本机 ComfyUI 0.33.0 + Wan2.1-T2V-1.3B-SelfForcing-DMD-VACE-Q4_K_M.gguf。上游不是真的视频 API，而是 comfyui_bridge/comfyui_video_adapter.py(8199) 把 /prompt + /history 伪装成异步视频协议。免密钥(value 空串)，无日限额。",
+      "shared_daily_limit": 0,
+      "base_url": "http://127.0.0.1:8199/v1",
+      "endpoint": "/videos/generations",
+      "credentials": [
+        {
+          "id": "local",
+          "value": "",
+          "order": 0,
+          "fallback_to_next_model": false
+        }
+      ],
+      "poll": {
+        "mode": "path",
+        "url": "http://127.0.0.1:8199/v1/async-result/{id}",
+        "status_path": "task_status",
+        "done_values": [
+          "SUCCESS"
+        ],
+        "fail_values": [
+          "FAIL"
+        ],
+        "url_path": "video_result[0].url"
+      },
+      "members": [
+        {
+          "model": "wan2.1-vace-local",
+          "order": 0,
+          "seconds": {
+            "min": 4,
+            "max": 12
+          },
+          "resolutions": [
+            "720P",
+            "1080P"
+          ],
+          "aspect_ratios": [
+            "16:9",
+            "9:16",
+            "1:1"
+          ],
+          "request_overrides": {
+            "drop": [
+              "mode",
+              "size"
+            ]
+          },
+          "capabilities": [
+            "video"
+          ],
+          "max_seconds": 12,
+          "max_pixels": 2073600,
+          "supports_negative_prompt": true
+        }
+      ],
+      "enabled": false,
+      "accept_capabilities": [
+        "video"
+      ]
+    }
+  ],
+  "auto_discover": {
+    "enabled": true,
+    "catalog": []
+  },
+  "security": {
+    "inbound_auth": {
+      "enabled": false,
+      "keys": [
+        "env:GW_INBOUND_KEY"
+      ],
+      "exempt_paths": [
+        "/healthz"
+      ]
+    },
+    "lan": {
+      "enabled": false,
+      "bind_host": "",
+      "bind_port": 0,
+      "lan_key": "env:GW_LAN_KEY",
+      "require_client_key": false,
+      "client_keys": [],
+      "rate_limit_per_min": 0
+    }
+  },
+  "_retry": {
+    "enabled": true,
+    "budget_sec": 300,
+    "max_retries": 2,
+    "interval": 15
+  }
+}

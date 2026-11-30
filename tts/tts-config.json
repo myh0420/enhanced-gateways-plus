@@ -1,0 +1,77 @@
+{
+  "host": "127.0.0.1",
+  "port": 8796,
+  "log_path": "logs/tts-gateway.log",
+  "default_voice": "zh-CN-XiaoxiaoNeural",
+  "default_format": "mp3",
+  "security": {
+    "bind_mode": "loopback",
+    "inbound_auth": {
+      "enabled": false,
+      "header": "Authorization",
+      "scheme": "bearer"
+    },
+    "lan": {
+      "enabled": false,
+      "host": "0.0.0.0",
+      "port": 8795,
+      "lan_key": "",
+      "client_key": ""
+    }
+  },
+  "sources": [
+    {
+      "name": "lfm3-omni-local",
+      "type": "llama-tts",
+      "base_url": "http://127.0.0.1:5894/v1",
+      "default_model": "lfm3-omni-2b",
+      "model_override": "lfm3-omni-2b",
+      "default_voice": "female",
+      "voices": [
+        "female",
+        "male"
+      ],
+      "tts_lang": "zh",
+      "timeout_sec": 180,
+      "enabled": false
+    },
+    {
+      "name": "bosonai",
+      "type": "openai",
+      "base_url": "https://api.boson.ai/v1",
+      "api_key": "ref:boson#0",
+      "default_model": "higgs-tts-v3",
+      "model_override": "higgs-tts-v3",
+      "omit_voice": true
+    },
+    {
+      "name": "unrealspeech",
+      "type": "unrealspeech",
+      "base_url": "https://api.v7.unrealspeech.com",
+      "api_key_env": "UNREAL_API_KEY",
+      "default_model": "English_USA_Female_1",
+      "enabled": false
+    },
+    {
+      "name": "edge-tts",
+      "type": "edge-tts"
+    },
+    {
+      "name": "kokoro",
+      "type": "openai",
+      "base_url": "http://127.0.0.1:8880/v1",
+      "api_key_env": "",
+      "enabled": true,
+      "default_model": "kokoro",
+      "models": [
+        {
+          "model": "kokoro",
+          "abbr": "k1",
+          "enabled": true,
+          "order": 1
+        }
+      ]
+    }
+  ],
+  "ffmpeg_path": "E:/mayuh/AI/OpenMontage/tools/ffmpeg/ffmpeg.exe"
+}

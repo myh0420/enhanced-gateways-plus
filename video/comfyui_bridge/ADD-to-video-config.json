@@ -1,0 +1,44 @@
+{
+  "_用途": "追加到 video-config.json 的 groups 数组。用 merge_config.py --apply 自动合并（会先备份）。",
+  "group": {
+    "name": "local-comfyui-wan",
+    "_note": "本机 ComfyUI 0.33.0 + Wan2.1-T2V-1.3B-SelfForcing-DMD-VACE-Q4_K_M.gguf。上游不是真的视频 API，而是 comfyui_bridge/comfyui_video_adapter.py(8199) 把 /prompt + /history 伪装成异步视频协议。免密钥(value 空串)，无日限额。",
+    "shared_daily_limit": 0,
+    "base_url": "http://127.0.0.1:8199/v1",
+    "endpoint": "/videos/generations",
+    "credentials": [
+      {
+        "id": "local",
+        "value": "",
+        "order": 0,
+        "fallback_to_next_model": false
+      }
+    ],
+    "poll": {
+      "mode": "path",
+      "url": "http://127.0.0.1:8199/v1/async-result/{id}",
+      "status_path": "task_status",
+      "done_values": ["SUCCESS"],
+      "fail_values": ["FAIL"],
+      "url_path": "video_result[0].url"
+    },
+    "members": [
+      {
+        "model": "wan2.1-vace-local",
+        "order": 0,
+        "seconds": { "min": 4, "max": 12 },
+        "resolutions": ["720P", "1080P"],
+        "aspect_ratios": ["16:9", "9:16", "1:1"],
+        "request_overrides": {
+          "drop": ["mode", "size"]
+        }
+      }
+    ],
+    "enabled": true
+  },
+  "global_patch": {
+    "task_max_wait_sec": 3600,
+    "poll_interval_sec": 15
+  },
+  "_global_patch_说明": "本地 6GB 生成 29-49 帧常需 5-20 分钟，原值 900 秒会把任务误判超时。poll_interval 15s 与视频网关现有配置一致，可保持不变。"
+}

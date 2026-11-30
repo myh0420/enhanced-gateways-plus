@@ -1,0 +1,1322 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>本地网关控制面板</title>
+<style>
+  :root{
+    --bg:#0f141b; --panel:#161d27; --panel2:#1d2632; --line:#2a3543;
+    --txt:#e6edf3; --sub:#8b9bb0; --accent:#4ea1ff; --green:#3fb950;
+    --red:#f85149; --amber:#e3b341; --blue:#4ea1ff;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--txt);
+    font:14px/1.5 -apple-system,"Segoe UI",Roboto,"Microsoft YaHei",sans-serif}
+  header{display:flex;align-items:center;gap:14px;padding:14px 20px;
+    background:var(--panel);border-bottom:1px solid var(--line);flex-wrap:wrap}
+  header h1{font-size:17px;margin:0;font-weight:600}
+  .spacer{flex:1}
+  button{background:var(--panel2);color:var(--txt);border:1px solid var(--line);
+    border-radius:7px;padding:7px 13px;cursor:pointer;font-size:13px;transition:.15s}
+  button:hover{border-color:var(--accent);color:#fff}
+  button.go{background:#16331f;border-color:var(--green);color:var(--green)}
+  button.stop{background:#331a1a;border-color:var(--red);color:var(--red)}
+  button.warn{background:#332b16;border-color:var(--amber);color:var(--amber)}
+  .pill{font-size:12px;color:var(--sub)}
+  .wrap{padding:18px 20px;max-width:1280px;margin:0 auto}
+  .section{margin-bottom:24px}
+  .section h2{font-size:14px;color:var(--sub);text-transform:uppercase;
+    letter-spacing:.08em;margin:0 0 10px;font-weight:600}
+  .quota{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+  .qcard{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:13px 15px}
+  .qcard .t{display:flex;justify-content:space-between;font-size:13px;margin-bottom:7px}
+  .bar{height:8px;background:var(--panel2);border-radius:5px;overflow:hidden}
+  .bar>i{display:block;height:100%;background:var(--accent);transition:.4s}
+  .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+  .grid.desktop{grid-template-columns:repeat(auto-fill,minmax(330px,1fr))}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:11px;padding:15px}
+  .card.desktop{border-left:3px solid var(--amber)}
+  .card .top{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px}
+  .card h3{margin:0;font-size:15px}
+  .badge{font-size:11px;padding:3px 9px;border-radius:20px;font-weight:600}
+  .badge.on{background:#16331f;color:var(--green)}
+  .badge.off{background:#331a1a;color:var(--red)}
+  .meta{font-size:12px;color:var(--sub);margin:3px 0}
+  .meta b{color:var(--txt);font-weight:600}
+  .acts{display:flex;gap:7px;margin-top:12px}
+  .acts button{flex:1;padding:7px 0}
+  .task{background:var(--panel);border:1px solid var(--line);border-radius:10px;
+    padding:12px 14px;margin-bottom:11px}
+  .task.run{ border-left:3px solid var(--accent)}
+  .task .th{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+  .tag{font-size:11px;padding:2px 8px;border-radius:5px;background:var(--panel2);
+    color:var(--sub);border:1px solid var(--line)}
+  .tag.llm{color:#7ee787;border-color:#2a4a2f}
+  .tag.image{color:#79c0ff;border-color:#1f3a52}
+  .tag.video{color:#ff9bce;border-color:#52203a}
+  .steps{margin-top:9px;padding-left:2px}
+  .step{display:flex;gap:9px;font-size:12.5px;padding:3px 0;align-items:baseline}
+  .dot{width:7px;height:7px;border-radius:50%;margin-top:5px;flex:0 0 auto}
+  .dot.attempt{background:var(--blue)}
+  .dot.ok{background:var(--green)}
+  .dot.fail{background:var(--red)}
+  .dot.info{background:var(--sub)}
+  .step .l{color:var(--txt)}
+  .step .d{color:var(--sub);font-size:11.5px;margin-left:2px}
+  .empty{color:var(--sub);font-size:13px;padding:10px 2px;font-style:italic}
+  .logbox{background:#0b0f15;border:1px solid var(--line);border-radius:9px;
+    padding:11px;height:230px;overflow:auto;font:12px/1.45 Consolas,Menlo,monospace;
+    color:#b9c6d6;white-space:pre-wrap;word-break:break-all}
+  .hist-scroll{max-height:360px;overflow-y:auto;border:1px solid var(--line);
+    border-radius:10px;padding:4px}
+  .logmini{background:#0b0f15;border:1px solid var(--line);border-radius:8px;
+    padding:9px;height:130px;overflow:auto;font:11px/1.45 Consolas,Menlo,monospace;
+    color:#b9c6d6;white-space:pre-wrap;word-break:break-all}
+  .logmini-title{font-size:11px;color:var(--sub);margin:9px 0 4px;display:flex;
+    justify-content:space-between;align-items:center}
+  .logmini-title button{padding:2px 9px;font-size:11px}
+  .selrow{display:flex;gap:10px;align-items:center;margin-bottom:9px;flex-wrap:wrap}
+  select{background:var(--panel2);color:var(--txt);border:1px solid var(--line);
+    border-radius:7px;padding:6px 10px;font-size:13px}
+  .mgroups{display:flex;flex-direction:column;gap:12px}
+  .gcard{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:13px 15px}
+  .gcard.off{border-left:3px solid var(--red)}
+  .gcard .gh{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;cursor:pointer:user-select:none}
+  .gcard .gh:hover{opacity:0.8}
+  .gcard .gh .fold-icon{display:inline-block;width:16px;height:16px;transition:transform 0.2s;font-size:12px;color:var(--sub)}
+  .gcard.collapsed .mlist{display:none}
+  .gcard.collapsed .fold-icon{transform:rotate(-90deg)}
+  .gcard h3{margin:0;font-size:14px}
+  .gcard .gnote{font-size:11.5px;color:var(--sub);margin:5px 0 0;word-break:break-all}
+  .mlist{margin-top:10px;display:flex;flex-direction:column;gap:6px}
+  .mrow{display:flex;align-items:center;gap:10px;background:var(--panel2);
+    border:1px solid var(--line);border-radius:8px;padding:7px 10px;flex-wrap:wrap}
+  .mrow .mm{flex:1;min-width:150px;font-size:13px}
+  .mrow .mm .mx{font-size:11px;color:var(--sub);margin-left:6px}
+  .mrow input.ab{flex:0 0 110px;background:var(--bg);color:var(--txt);
+    border:1px solid var(--line);border-radius:6px;padding:5px 8px;font-size:12px}
+  .mrow input.mtext{flex:1;min-width:160px;background:var(--bg);color:var(--txt);
+    border:1px solid var(--line);border-radius:6px;padding:6px 9px;font-size:13px}
+  .mtest{flex:0 0 auto;font-size:11px;padding:3px 8px;border-radius:6px;
+    color:var(--sub);white-space:nowrap;min-width:0}
+  .mtest:empty{display:none}
+  .mtest.testing{color:#e6a700;border:1px dashed var(--line)}
+  .mtest.ok{color:var(--green);border:1px solid var(--green);background:rgba(0,200,120,.08)}
+  .mtest.bad{color:var(--red);border:1px solid var(--red);background:rgba(220,60,60,.08)}
+  .mini{font-size:12px;padding:5px 11px}
+  .mini:disabled{opacity:.38;cursor:not-allowed}
+  .sec-toggle{font-size:12px;padding:5px 12px;border-radius:6px;cursor:pointer;
+    border:1px solid var(--line);background:transparent;color:var(--sub);min-width:74px;
+    transition:all .15s}
+  .sec-toggle:hover{border-color:var(--accent)}
+  .sec-toggle.on{border-color:var(--green);color:var(--green);background:#16331f}
+  .sec-toggle:disabled{opacity:.5;cursor:wait}
+  .keyline{margin:6px 0;font-size:11.5px;color:var(--green)}
+  .keyline.failed{color:var(--amber)}
+  .keyline code{background:rgba(78,161,255,.1);border:1px solid rgba(78,161,255,.25);
+    border-radius:4px;padding:1px 5px;margin-right:3px;font-size:11px}
+  .keytag{font-size:10.5px;color:var(--accent);margin-left:6px;opacity:.9}
+  .mform{background:#0b0f15;border:1px solid var(--line);border-radius:10px;
+    padding:14px;margin-top:12px;display:grid;gap:9px}
+  .mform .fg{display:grid;grid-template-columns:130px 1fr;gap:9px;align-items:center}
+  .mform label{font-size:12.5px;color:var(--sub)}
+  .mform input,.mform select{background:var(--panel2);color:var(--txt);
+    border:1px solid var(--line);border-radius:7px;padding:7px 9px;font-size:13px}
+  .mform .hint{font-size:11.5px;color:var(--sub);grid-column:1/3}
+  .mform .fb{display:flex;gap:9px;margin-top:3px}
+  @media(max-width:880px){.quota,.grid{grid-template-columns:1fr}
+    .mform .fg{grid-template-columns:1fr}}
+  .live{color:var(--green);font-weight:600}
+  .btn.busy{opacity:.5;pointer-events:none}
+  .toast-wrap{position:fixed;right:18px;bottom:18px;z-index:99;
+    display:flex;flex-direction:column;gap:9px;max-width:360px}
+  .toast{background:var(--panel);border:1px solid var(--line);border-radius:9px;
+    padding:11px 14px;box-shadow:0 4px 18px rgba(0,0,0,.45);
+    font-size:13px;animation:tin .22s ease-out;position:relative}
+  .toast.ok{border-color:var(--green)}
+  .toast.err{border-color:var(--red)}
+  .toast .tt{font-weight:600;margin-bottom:2px}
+  .toast .td{color:var(--sub);font-size:12px}
+  .toast .x{position:absolute;top:5px;right:9px;color:var(--sub);cursor:pointer;
+    font-size:15px;line-height:1}
+  .toast .x:hover{color:var(--txt)}
+  @keyframes tin{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+  #opbar{position:fixed;left:0;right:0;bottom:0;background:var(--panel);
+    border-top:1px solid var(--line);padding:10px 20px;display:flex;
+    align-items:center;gap:10px;transform:translateY(110%);transition:.25s;
+    font-size:13px;z-index:98}
+  #opbar.on{transform:none}
+  .spin{width:15px;height:15px;border:2px solid var(--line);
+    border-top-color:var(--accent);border-radius:50%;
+    animation:sp .8s linear infinite;flex:0 0 auto}
+  @keyframes sp{to{transform:rotate(360deg)}}
+  @media(max-width:880px){.quota,.grid{grid-template-columns:1fr}}
+
+  /* ---- Enhanced: side-nav + tab panes ---- */
+  .layout{display:flex;min-height:calc(100vh - 54px)}
+  .side{width:186px;flex:0 0 186px;background:var(--panel);border-right:1px solid var(--line);padding:16px 10px}
+  .navbtn{display:block;width:100%;text-align:left;margin-bottom:6px;padding:9px 12px;
+    background:transparent;border:1px solid transparent;border-radius:8px;color:var(--sub);font-size:13.5px}
+  .navbtn:hover{color:var(--txt);background:var(--panel2)}
+  .navbtn.active{background:var(--panel2);border-color:var(--accent);color:var(--txt);font-weight:600}
+  .content{flex:1;min-width:0;padding:18px 22px;max-width:1400px}
+  .tabpane{display:none}
+  .tabpane.active{display:block}
+  .tabpane h2{font-size:16px;margin:0 0 6px;font-weight:600}
+  .tabpane h3{font-size:12px;color:var(--sub);text-transform:uppercase;letter-spacing:.07em;
+    margin:22px 0 9px;font-weight:600}
+  .enhbox{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:10px}
+  .enhcard{background:var(--panel);border:1px solid var(--line);border-radius:9px;padding:11px 13px;font-size:12.5px}
+  .enhcard .k{color:var(--sub);font-size:11.5px;margin-bottom:4px}
+  .enhcard .v{font-size:14px;font-weight:600;word-break:break-all}
+  .statusrow{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
+  .evrow{font:12px/1.5 Consolas,Menlo,monospace;padding:5px 8px;
+    border-bottom:1px solid var(--line);color:var(--sub)}
+  .evrow b{color:var(--accent)}
+  @media(max-width:880px){.layout{flex-direction:column}
+    .side{width:100%;flex:none;display:flex;overflow:auto;gap:6px;padding:8px}
+    .navbtn{width:auto;white-space:nowrap;margin:0}.statusrow{grid-template-columns:1fr}}
+
+  /* ---- Modal (弹窗) ---- */
+  .modal-mask{position:fixed;inset:0;background:rgba(0,0,0,.55);display:none;
+    align-items:center;justify-content:center;z-index:120;padding:20px}
+  .modal-mask.on{display:flex}
+  .modal{background:var(--panel);border:1px solid var(--line);border-radius:12px;
+    max-width:560px;width:100%;max-height:88vh;overflow:auto;
+    box-shadow:0 12px 44px rgba(0,0,0,.55)}
+  .modal .mhead{display:flex;justify-content:space-between;align-items:center;
+    padding:14px 18px;border-bottom:1px solid var(--line)}
+  .modal .mhead h3{margin:0;font-size:15px}
+  .modal .mbody{padding:16px 18px}
+  .modal .mfoot{padding:12px 18px;border-top:1px solid var(--line);
+    display:flex;gap:9px;justify-content:flex-end}
+  .modal .close{cursor:pointer;color:var(--sub);font-size:20px;line-height:1}
+  .modal .close:hover{color:var(--txt)}
+  .modal .mform{background:transparent;border:none;padding:0;margin:0;display:block}
+  .modal .mform .hint{grid-column:1/3}
+  .smart-wrap{position:relative}
+  .smart-drop{position:absolute;left:0;right:0;top:104%;background:var(--panel2);
+    border:1px solid var(--line);border-radius:7px;max-height:210px;overflow:auto;z-index:6}
+  .smart-drop .opt{padding:7px 10px;font-size:13px;cursor:pointer;color:var(--txt)}
+  .smart-drop .opt:hover,.smart-drop .opt.hl{background:var(--accent);color:#06121f}
+  .smart-drop .empty{padding:8px 10px;font-size:12px;color:var(--sub)}
+
+</style>
+</head>
+<body>
+<header>
+  <h1>Enhanced Gateways 控制面板</h1>
+  <span class="pill" id="clock"></span>
+  <div class="spacer"></div>
+  <button class="go" onclick="actAll('startall')">全部启动</button>
+  <button class="stop" onclick="actAll('stopall')">全部停止</button>
+  <button id="toggle" onclick="toggleAuto()">自动刷新: 开</button>
+</header>
+
+<div class="layout">
+  <nav class="side">
+    <button class="navbtn active" data-tab="overview" onclick="switchTab('overview')">总览</button>
+    <button class="navbtn" data-tab="llm" onclick="switchTab('llm')">LLM 文本</button>
+    <button class="navbtn" data-tab="image" onclick="switchTab('image')">图片生成</button>
+    <button class="navbtn" data-tab="video" onclick="switchTab('video')">视频生成</button>
+    <button class="navbtn" data-tab="tts" onclick="switchTab('tts')">TTS 语音</button>
+    <button class="navbtn" data-tab="manage" onclick="switchTab('manage')">模型管理</button>
+    <button class="navbtn" data-tab="credentials" onclick="switchTab('credentials')">凭证管理</button>
+    <button class="navbtn" data-tab="logs" onclick="switchTab('logs')">日志 / 事件</button>
+    <button class="navbtn" data-tab="security" onclick="switchTab('security')">安全设置</button>
+  </nav>
+  <main class="content">
+    <section class="tabpane active" id="tab-overview">
+      <h2>总览 <span class="pill" id="corever"></span></h2>
+      <h3>每日免费额度 (NovAI / FreeTheAI)</h3>
+      <div class="quota" id="quota"></div>
+      <h3>网关健康</h3><div class="statusrow" id="overview-status"></div>
+      <h3>增强能力 (core 分层骨架)</h3><div class="enhbox" id="enh-overview"></div>
+    </section>
+
+    <section class="tabpane" id="tab-llm">
+      <h2>LLM 文本网关 <span class="pill" id="port-llm"></span></h2>
+      <div class="grid" id="cardbox-llm"></div>
+      <h3>增强能力</h3><div class="enhbox" id="enh-llm"></div>
+      <h3>正在处理的任务</h3><div id="running-llm"></div>
+      <h3>历史任务记录</h3><div class="hist-scroll" id="history-llm"></div>
+      <h3>运行日志</h3><div class="logbox" id="log-llm"></div>
+    </section>
+    <section class="tabpane" id="tab-image">
+      <h2>图片网关 <span class="pill" id="port-image"></span></h2>
+      <div class="grid" id="cardbox-image"></div>
+      <h3>增强能力</h3><div class="enhbox" id="enh-image"></div>
+      <h3>正在处理的任务</h3><div id="running-image"></div>
+      <h3>历史任务记录</h3><div class="hist-scroll" id="history-image"></div>
+      <h3>运行日志</h3><div class="logbox" id="log-image"></div>
+    </section>
+    <section class="tabpane" id="tab-video">
+      <h2>视频网关 <span class="pill" id="port-video"></span></h2>
+      <div class="grid" id="cardbox-video"></div>
+      <h3>增强能力</h3><div class="enhbox" id="enh-video"></div>
+      <h3>正在处理的任务</h3><div id="running-video"></div>
+      <h3>历史任务记录</h3><div class="hist-scroll" id="history-video"></div>
+      <h3>运行日志</h3><div class="logbox" id="log-video"></div>
+    </section>
+    <section class="tabpane" id="tab-tts">
+      <h2>TTS 语音网关 <span class="pill" id="port-tts"></span></h2>
+      <div class="grid" id="cardbox-tts"></div>
+      <h3>引擎链 / 模型源（按优先级）</h3><div class="enhbox" id="tts-engines"></div>
+      <h3>增强能力</h3><div class="enhbox" id="enh-tts"></div>
+      <h3>运行日志</h3><div class="logbox" id="log-tts"></div>
+    </section>
+    <section class="tabpane" id="tab-manage">
+      <h2>模型与模型组管理</h2>
+      <div class="selrow">
+        <span>网关</span>
+        <select id="mgw" onchange="loadManage()">
+          <option value="llm">LLM 网关</option>
+          <option value="image">图片网关</option>
+          <option value="video">视频网关</option>
+          <option value="tts">TTS 语音网关</option>
+        </select>
+        <button onclick="loadManage()">加载 / 刷新</button>
+        <button class="go" id="btn-add-model" onclick="showAddModel()">+ 添加模型</button>
+        <button class="go" id="btn-add-group" onclick="showAddGroup()">+ 添加模型组</button>
+        <span style="flex:1"></span>
+        <button onclick="foldAllGroups(false)">全部展开</button>
+        <button onclick="foldAllGroups(true)">全部收拢</button>
+      </div>
+      <div id="mview" style="margin-top:6px"></div>
+      <div id="mforms"></div>
+    </section>
+
+    <section class="tabpane" id="tab-credentials">
+      <h2>凭证管理 <span class="pill">一次修改 · 全网关生效</span></h2>
+      <div class="hint" style="margin:0 0 10px;line-height:1.7">
+        所有网关的 API Key 集中存于 <b>shared/credentials.json</b>（DPAPI 加密，不落明文）。各模型组只保存
+        <code>ref:槽位</code> 引用。在这里轮换一个槽位，所有引用它的网关/模型组同时生效（保存后自动重启相关网关）。
+        模型管理里的旧凭证导入后已自动归并，同一把 key 的多处引用会显示为同一个槽位。
+      </div>
+      <div class="selrow">
+        <button onclick="loadCredentials()">加载 / 刷新</button>
+        <button class="go" onclick="showNewCredential()">+ 新建凭证槽位</button>
+        <span style="flex:1"></span>
+        <span class="mx" id="cred-summary"></span>
+      </div>
+      <div id="credview" style="margin-top:8px"></div>
+    </section>
+
+    <section class="tabpane" id="tab-logs">
+      <h2>日志与增强事件</h2>
+      <div class="selrow">
+        <span>网关日志</span>
+        <select id="loggw" onchange="loadGlobalLog(true)">
+          <option value="llm">LLM 网关</option>
+          <option value="image">图片网关</option>
+          <option value="video">视频网关</option>
+          <option value="tts">TTS 语音网关</option>
+        </select>
+        <button onclick="loadGlobalLog(true)">刷新</button>
+      </div>
+      <div class="logbox" id="log-global" style="height:340px"></div>
+      <h3>增强事件流 (Observer 事件总线)</h3>
+      <div class="hist-scroll" id="events" style="max-height:300px"></div>
+    </section>
+
+    <!-- 安全设置 Tab -->
+    <section class="tabpane" id="tab-security">
+      <h2>安全设置</h2>
+      <div class="hint" style="margin-bottom:16px">
+        开关可直接点击切换，保存后立即生效（自动备份配置）。全部默认关闭，本地零副作用。<br>
+        仅在面板暴露到局域网或反向代理时才需要开启。<br>
+        <b>注意</b>：开启「鉴权」前必须先设置环境变量 <code>EG_PANEL_TOKEN</code> 并重启面板，否则会被拒绝（防止把自己锁在外面）。
+      </div>
+      <table class="cfgtbl">
+        <thead><tr><th style="width:180px">配置项</th><th style="width:90px">开关</th><th>说明</th></tr></thead>
+        <tbody id="sec-body"></tbody>
+      </table>
+      <div style="margin-top:16px">
+        <h3>API Token 状态</h3>
+        <div id="sec-token-status" class="hint"></div>
+        <div style="margin-top:8px">
+          <label>浏览器端 Token（用于自动注入 <code>X-Panel-Token</code> 请求头）：</label>
+          <input id="sec-token-input" type="password" placeholder="输入与 EG_PANEL_TOKEN 相同的值" style="width:300px;margin-left:8px">
+          <button class="mini" onclick="applySecToken()">保存 Token</button>
+          <button class="mini" onclick="clearSecToken()">清除</button>
+          <div class="ts" style="margin-top:6px">服务端 Token 由环境变量 <code>EG_PANEL_TOKEN</code> 提供；此处仅存浏览器 localStorage，重启面板后仍自动注入。</div>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div class="toast-wrap" id="toasts"></div>
+<div class="modal-mask" id="modal-mask" onclick="if(event.target===this)closeModal()">
+  <div class="modal" id="modal-box"></div>
+</div>
+<div id="opbar"><div class="spin"></div><span id="opbar-t">处理中…</span></div>
+
+<script>
+const $=s=>document.querySelector(s);
+// id 中含 "#"（如 agnes#0 / k0）时 querySelector 选择器会失效，必须用 getElementById
+function byId(s){return document.getElementById(s);}
+let auto=true, timer=null;
+function fmtTime(s){if(s==null)return"-";s=Math.round(s);
+  if(s<60)return s+"s";let m=Math.floor(s/60),r=s%60;return m+"m"+(r?r+"s":"");}
+function fmtClock(ts, withDate){
+  if(!ts)return "-";
+  const d=new Date(ts*1000), p=n=>String(n).padStart(2,"0");
+  const t=`${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+  return withDate?`${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())} ${t}`:t;
+}
+function esc(x){return (x==null?"":String(x)).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+
+function renderQuota(q){
+  const box=$("#quota");if(!q){box.innerHTML='<div class="empty">额度数据不可用</div>';return;}
+  if(q.error){box.innerHTML='<div class="empty">'+esc(q.error)+'</div>';return;}
+  const names={text_image:"文本+图片 (共享 10/天)",video:"视频 (5/天)",freetheai:"FreeTheAI (50/天)"};
+  box.innerHTML=Object.keys(q.buckets).map(b=>{
+    const o=q.buckets[b],p=Math.min(100,o.limit?o.used/o.limit*100:0);
+    const col=p>=90?"var(--red)":p>=70?"var(--amber)":"var(--accent)";
+    return `<div class="qcard"><div class="t"><span>${names[b]||b}</span>
+      <span>${o.used}/${o.limit}</span></div><div class="bar"><i style="width:${p}%;background:${col}"></i></div></div>`;
+  }).join("");
+}
+
+function renderCards(gws){
+  gws.forEach(g=>{
+    const box=document.getElementById('cardbox-'+g.name);
+    if(!box)return;
+    const st=g.status||{}, on=g.listening;
+    const members=st.total_members!=null?String(st.total_members):"-";
+    const kr=(st.groups||[]).filter(x=>x.key_ready).length;
+    const grpN=(st.groups||[]).length;
+    box.innerHTML=`
+      <div class="card">
+        <div class="top"><h3>${esc(g.label)}</h3>
+          <span class="badge ${on?'on':'off'}">${on?'运行中':'已停止'}</span></div>
+        <div class="meta">
+          <div>端口 <b>${g.port}</b> · 监听 ${on?'<span class="live">是</span>':'否'}</div>
+          <div>${g.name==='tts'
+            ? '引擎链 <b>'+esc(((g.status&&g.status.engine_chain)||[]).join(' → ')||'—')+'</b>'
+            : '上游组 <b>'+grpN+'</b> · 就绪组 <b>'+kr+'</b> · 成员 <b>'+members+'</b>'}</div>
+        </div>
+        <div class="acts">
+          <button class="go" onclick="act('${g.name}','start')">启动</button>
+          <button class="stop" onclick="act('${g.name}','stop')">停止</button>
+          <button class="warn" onclick="act('${g.name}','restart')">重启</button>
+        </div>
+      </div>`;
+    const pl=document.getElementById('port-'+g.name);
+    if(pl)pl.textContent=':'+g.port;
+  });
+  const os=document.getElementById('overview-status');
+  if(os)os.innerHTML=gws.map(g=>`<div class="qcard">
+      <div class="t"><span>${esc(g.label)}</span>
+        <span style="color:${g.listening?'var(--green)':'var(--red)'}">${g.listening?'● 在线':'○ 离线'}</span></div>
+      <div class="meta">端口 <b>${g.port}</b> · ${g.name==='tts'
+        ?'引擎 <b>'+((g.status&&g.status.engine_chain)||[]).length+'</b>'
+        :'成员 <b>'+((g.status&&g.status.total_members)||'-')+'</b>'}</div>
+      <div class="bar" style="margin-top:8px"><i style="width:${g.listening?100:0}%;background:${g.listening?'var(--green)':'var(--red)'}"></i></div>
+    </div>`).join("");
+}
+
+// TTS 引擎链 / 模型源: 展示 config 里全部源 (含停用、待密钥), 数据来自 /status.sources
+function renderTtsEngines(gws){
+  const box=document.getElementById('tts-engines');if(!box)return;
+  const g=(gws||[]).find(x=>x.name==='tts');
+  if(!g){box.innerHTML='<div class="empty">TTS 网关未纳入监控（重启控制面板后可显示）</div>';return;}
+  if(!g.listening){box.innerHTML='<div class="empty">TTS 网关离线（:'+g.port+'）</div>';return;}
+  const srcs=(g.status&&g.status.sources)||[];
+  if(!srcs.length){box.innerHTML='<div class="empty">未读取到引擎配置（网关可能是旧版本，需重启 TTS 网关）</div>';return;}
+  const col={active:'var(--green)',no_key:'#e6a700',disabled:'var(--sub)',skipped:'var(--red)'};
+  const lab={active:'● 已生效',no_key:'○ 待密钥',disabled:'○ 已停用',skipped:'○ 未加入'};
+  box.innerHTML=srcs.map(s=>`<div class="enhcard">
+      <div class="k">#${s.order} ${esc(s.type||'')}${s.chain_index?' · 链路第 '+s.chain_index+' 位':''}</div>
+      <div class="v">${esc(s.name)}</div>
+      <div style="color:${col[s.state]||'var(--sub)'};margin-top:6px;font-size:12px">${lab[s.state]||esc(s.state)}</div>
+      <div class="meta" style="margin-top:5px;font-size:11.5px">模型 ${esc(s.model_override||s.default_model||'—')}</div>
+      <div class="meta" style="margin-top:3px;font-size:11px;color:var(--sub)">${esc(s.base_url||'本地 / 内置引擎')}</div>
+      <div class="meta" style="margin-top:3px;font-size:11px;color:var(--sub)">${esc(s.reason||'')}</div>
+    </div>`).join('');
+}
+
+function stepsHtml(steps){
+  if(!steps||!steps.length)return '<div class="empty">暂无过程记录</div>';
+  return '<div class="steps">'+steps.map(s=>{
+    const c=s.status||'info';
+    const key=s.key||s.member||s.served_by;
+    return `<div class="step"><span class="dot ${c}"></span>
+      <span class="l">${esc(s.label)}</span>
+      ${key?`<span class="keytag" title="本次调用使用的凭证槽位">🔑 ${esc(key)}</span>`:''}
+      ${s.detail?`<span class="d">— ${esc(s.detail)}</span>`:''}</div>`;
+  }).join("")+'</div>';
+}
+// key 标识展示: 成功显示 served_by(实际使用), 失败显示 tried_keys(尝试过)
+// 进行中的任务还没有结局字段, 回落到最近一步 step 上的 key, 这样也能看到当前在用哪个 Key
+function keyHtml(t){
+  if(!t)return '';
+  if(t.served_by)return `<div class="keyline">🔑 使用 Key: <code>${esc(t.served_by)}</code></div>`;
+  const tried=t.tried_keys;
+  if(tried&&tried.length){
+    const shown=tried.slice(0,6).map(k=>`<code>${esc(k)}</code>`).join(' ');
+    const more=tried.length>6?` <span class="ts">…另 ${tried.length-6} 个</span>`:'';
+    return `<div class="keyline failed">⚠ 尝试过 Key: ${shown}${more}</div>`;
+  }
+  if(t.state==='running'){
+    const st=t.steps||[];
+    for(let i=st.length-1;i>=0;i--){
+      const k=st[i].key||st[i].member;
+      if(k)return `<div class="keyline">🔑 当前尝试 Key: <code>${esc(k)}</code></div>`;
+    }
+  }
+  return '';
+}
+
+function renderTasks(gws){
+  const buckets={llm:{run:[],hist:[]},image:{run:[],hist:[]},video:{run:[],hist:[]}};
+  gws.forEach(g=>{
+    const b=buckets[g.name]||(buckets[g.name]={run:[],hist:[]});
+    const a=g.activity;
+    if(a&&a.running)b.run.push(...a.running);
+    if(a&&a.recent)b.hist.push(...a.recent);
+  });
+  Object.keys(buckets).forEach(name=>{
+    const b=buckets[name];
+    b.run.sort((x,y)=>x.ts_start-y.ts_start);
+    b.hist.sort((x,y)=>(y.ts_end||0)-(x.ts_end||0));
+    const rb=document.getElementById('running-'+name);
+    const hb=document.getElementById('history-'+name);
+    if(rb)rb.innerHTML=b.run.length?b.run.map(t=>`
+      <div class="task run"><div class="th">
+        <span><span class="tag ${name}">${name}</span> ${esc(t.title||t.kind||'')}
+          ${t.stale?'<span style="color:#e6a700;font-weight:600">⚠ 疑似卡死/失联</span>':'<span class="live">● 进行中</span>'}</span>
+        <span class="pill">${fmtTime(t.elapsed)} · ${t.attempts||0} 次尝试</span></div>
+      ${keyHtml(t)}${stepsHtml(t.steps)}</div>`).join("")
+      :'<div class="empty">当前没有正在处理的任务</div>';
+    if(hb)hb.innerHTML=b.hist.length?b.hist.slice(0,30).map(t=>{
+      const ok=t.state==='success';
+      return `<div class="task"><div class="th">
+        <span><span class="tag ${name}">${name}</span> ${esc(t.title||t.kind||'')}
+          <span style="color:${ok?'var(--green)':'var(--red)'}">${ok?'✓ 完成':'✗ 失败'}</span></span>
+        <span class="pill">${fmtTime(t.elapsed)}</span></div>
+        <div class="meta">开始 ${fmtClock(t.ts_start,true)} · 结束 ${t.ts_end?fmtClock(t.ts_end):'—'}</div>
+      ${keyHtml(t)}${stepsHtml(t.steps)}</div>`;
+    }).join(""):'<div class="empty">暂无历史记录</div>';
+  });
+}
+
+let _tick=0, _cfgLoaded=false;
+async function load(){
+  try{
+    const r=await fetch('/api/overview');const d=await r.json();
+    renderQuota(d.quota);renderCards(d.gateways);renderTasks(d.gateways);renderTtsEngines(d.gateways);
+    $("#clock").textContent='更新于 '+new Date().toLocaleTimeString();
+  }catch(e){
+    $("#clock").textContent='连接面板失败: '+e;
+  }
+  loadLog(true);
+  if(!_cfgLoaded){loadConfig();_cfgLoaded=true;}
+  if(_tick++%3===0){loadEvents();loadGlobalLog();}
+}
+
+// 每个网关卡内日志的「已渲染行数」缓存, 用于增量静默更新
+const _logState={};
+
+async function loadLog(gw, force){
+  // gw 为合法网关名(llm/image/video/tts)时刷新该网关; 否则(含 undefined)刷新全部
+  // force=true (手动点"刷新"): 忽略增量短路, 强制拉取并滚到底
+  const valid=['llm','image','video','tts'];
+  const names=(gw&&valid.includes(gw))? [gw] : valid;
+  await Promise.all(names.map(async n=>{
+    try{
+      const r=await fetch('/api/log?gw='+n+'&n=200');const d=await r.json();
+      const box=document.getElementById('log-'+n);if(!box)return;
+      const lines=(d.lines||[]);
+      const st=_logState[n]||( _logState[n]={count:0, atBottom:true});
+      // 自动轮询时内容未变化 → 完全不动 (不触发任何 DOM 写入)
+      if(!force && lines.length===st.count && st.initialized &&
+         (lines[lines.length-1]||'')===(st.lastLine||'')){
+        return;
+      }
+      const atBottom=force ? true : st.atBottom;
+      if(atBottom){
+        // 停在底部(或手动刷新): 写入后滚到底, 平滑跟随
+        box.textContent=lines.join("\n");
+        box.scrollTop=box.scrollHeight;
+      }else{
+        // 用户上滚查看旧日志: 写入后把滚动定位回原有查看位置, 不跳顶
+        const newLines=lines.slice(st.count);
+        box.textContent=lines.join("\n");
+        const target=box.scrollHeight-newLines.length*14;
+        box.scrollTop=Math.max(0,target);
+      }
+      st.count=lines.length;
+      st.lastLine=lines[lines.length-1]||'';
+      st.atBottom=atBottom;
+      st.initialized=true;
+    }catch(e){}
+  }));
+}
+
+// 监听用户滚动, 记住"是否停在底部", 自动跟随仅在停底时生效
+function trackScroll(id){
+  const box=document.getElementById(id);
+  if(!box)return;
+  box.addEventListener('scroll',()=>{
+    const atB=box.scrollTop+box.clientHeight>=box.scrollHeight-30;
+    if(_logState[id])_logState[id].atBottom=atB;
+  });
+}
+
+function toast(title, detail, kind){
+  const w=$("#toasts");
+  const d=document.createElement("div");
+  d.className="toast "+(kind||"");
+  d.innerHTML=`<div class="tt">${esc(title)}</div>`
+    +(detail?`<div class="td">${esc(detail)}</div>`:"")
+    +`<span class="x" onclick="this.parentNode.remove()">×</span>`;
+  w.appendChild(d);
+  setTimeout(()=>{if(d.parentNode){d.style.transition=".3s";d.style.opacity="0";
+    d.style.transform="translateY(8px)";setTimeout(()=>d.remove(),300);}},4500);
+  return d;
+}
+function busy(on, text){
+  const b=$("#opbar");
+  if(on){$("#opbar-t").textContent=text||"处理中…";b.classList.add("on");}
+  else{b.classList.remove("on");}
+  // 同步禁用/启用所有启停按钮, 避免重复点击
+  document.querySelectorAll(".acts button, header button").forEach(x=>{
+    x.classList.toggle("busy", on);
+  });
+}
+
+async function act(gw,action){
+  const labels={start:"启动",stop:"停止",restart:"重启"};
+  const names={llm:"LLM 网关",image:"图片网关",video:"视频网关",desktop:"桌面端"};
+  const label=names[gw]||gw;
+  busy(true,"正在"+labels[action]+" "+label+"…");
+  const t0=Date.now();
+  let ok=false, msg="";
+  try{
+    const r=await fetch('/api/'+action,{method:'POST',
+      headers:{'Content-Type':'application/json'},body:JSON.stringify({gw})});
+    const d=await r.json();
+    const res=(d&&d.result)||{};
+    ok=!!res.ok; msg=res.error||res.msg||"";
+  }catch(e){ msg="请求失败: "+e; }
+  busy(false);
+  const sec=((Date.now()-t0)/1000).toFixed(1);
+  if(ok) toast("已"+labels[action]+" "+label, (msg||"成功")+" · 耗时 "+sec+"s", "ok");
+  else toast("操作失败: "+gw, msg||"未知错误", "err");
+  load();
+}
+async function actAll(action){
+  const label=action==='startall'?"全部启动":"全部停止";
+  busy(true,"正在"+label+" 所有网关…");
+  const t0=Date.now();
+  let ok=false, msg="";
+  try{
+    const r=await fetch('/api/'+action,{method:'POST',
+      headers:{'Content-Type':'application/json'},body:'{}'});
+    const d=await r.json();
+    // startall/stopall 返回 {result:{llm:{ok},image:{ok},video:{ok}}}
+    const res=(d&&d.result)||{};
+    const vals=Object.values(res).filter(v=>v&&typeof v==='object');
+    ok=!vals.length || vals.every(v=>v.ok);
+    if(!ok){ const bad=vals.filter(v=>!v.ok).map(v=>v.error||v.msg).join('; ');
+      msg=bad; }
+  }catch(e){ msg="请求失败: "+e; }
+  busy(false);
+  const sec=((Date.now()-t0)/1000).toFixed(1);
+  if(ok) toast(label+"完成", "耗时 "+sec+"s", "ok");
+  else toast(label+"失败", msg||"未知错误", "err");
+  load();
+}
+function toggleAuto(){auto=!auto;$("#toggle").textContent='自动刷新: '+(auto?'开':'关');
+  if(auto)timer=setInterval(load,3000);else clearInterval(timer);}
+
+// ---------- 模型与模型组管理 ----------
+async function loadManage(){
+  const gw=$("#mgw").value;const box=$("#mview");
+  const isTts=gw==='tts';
+  const b1=document.getElementById('btn-add-model'), b2=document.getElementById('btn-add-group');
+  if(b1)b1.textContent=isTts?'+ 添加模型':'+ 添加模型';
+  if(b2)b2.textContent=isTts?'+ 添加引擎源':'+ 添加模型组';
+  box.innerHTML='<div class="empty">加载中…</div>';
+  try{
+    const r=await fetch('/api/manage?gw='+gw);const d=await r.json();
+    renderMview(d);
+  }catch(e){box.innerHTML='<div class="empty">加载失败: '+esc(e)+'</div>';}
+}
+// 四个网关统一渲染：TTS 额外显示引擎链顺序/状态/位次/原因，并支持上移下移。
+function renderMview(d){
+  const box=$("#mview");
+  if(!d.ok){box.innerHTML='<div class="empty">'+esc(d.error||'加载失败')+'</div>';return;}
+  const gw=d.gw, isTts=gw==='tts';
+  // 缓存组名, 供添加模型时的「智能输入」使用（TTS 同样可用）
+  window._groupNames=(d.groups||[]).map(g=>g.name||'').filter(Boolean);
+  if(!d.groups.length){box.innerHTML='<div class="empty">'+(
+    isTts?'TTS 网关未配置任何引擎源':'该网关暂无模型组')+'</div>';return;}
+  const col={active:'var(--green)',no_key:'#e6a700',disabled:'var(--sub)',skipped:'var(--red)'};
+  const lab={active:'● 已生效',no_key:'○ 待密钥',disabled:'○ 已停用',skipped:'○ 未加入'};
+  box.innerHTML='<div class="mgroups">'+d.groups.map(g=>{
+    const on=g.enabled!==false, fid=esc(g.name).replace(/[^a-zA-Z0-9\-_]/g,'');
+    const rows=(g.members||[]).map(m=>{
+      const men=m.enabled!==false;
+      const obSrc={observed:'运行时实测',upstream:'上游公布',config:'配置指定'}[m.out_src]||m.out_src||'';
+      const obTag=m.out_max?`<span class="pill" style="color:var(--sub)" title="已知最大输出 ${m.out_max} tokens（${esc(obSrc)}）。请求的 max_tokens 超过它的成员会被自动跳过，避免拿到截断 JSON">≤${m.out_max} tok</span>`:'';
+      const tid='mt'+Math.random().toString(36).slice(2,9);
+      const testOps=gw==='llm'
+        ? `<span class="mtest" id="${tid}"></span>
+        <button class="mini" onclick="mgTestModel('${gw}','${esc(g.name)}','${esc(m.model)}','${tid}')">测试</button>`
+        : '';
+      return `<div class="mrow">
+        <span class="mm" title="${esc(m.disabled_reason||'')}">${esc(m.model)}<span class="mx">[${esc(m.abbr||'—')}]</span></span>
+        ${obTag}
+        ${testOps}
+        <input class="ab" value="${esc(m.abbr||'')}" placeholder="缩写"
+          onchange="mgSetAbbr('${gw}','${esc(g.name)}','${esc(m.model)}',this.value)">
+        <button class="mini ${men?'stop':'go'}" onclick="mgToggleModel('${gw}','${esc(g.name)}','${esc(m.model)}')">${men?'停用':'启用'}</button>
+        <button class="mini stop" onclick="mgRemoveModel('${gw}','${esc(g.name)}','${esc(m.model)}')">删除</button>
+      </div>`;
+    }).join("");
+    const badges=isTts?`
+        <span class="pill" style="color:${col[g.tts_state]||'var(--sub)'}">${lab[g.tts_state]||esc(g.tts_state||'')}</span>
+        ${g.tts_chain_index?'<span class="pill">链路第 '+g.tts_chain_index+' 位</span>':''}`:'';
+    const moveOps=isTts?`
+        <button class="mini" ${g.tts_order<=1?'disabled':''} onclick="event.stopPropagation(); mgMoveGroup('tts','${esc(g.name)}','up')">↑ 上移</button>
+        <button class="mini" ${g.tts_order>=g.tts_count?'disabled':''} onclick="event.stopPropagation(); mgMoveGroup('tts','${esc(g.name)}','down')">↓ 下移</button>`:'';
+    return `<div class="gcard ${on?'':'off'}" id="g-${fid}">
+      <div class="gh" onclick="toggleGroupFold('${fid}')">
+        <div style="display:flex;align-items:center;gap:8px">
+          <span class="fold-icon">▼</span>
+          <h3>${isTts?'#'+g.tts_order+' ':''}${esc(g.name)}</h3>${badges}
+        </div>
+        <div style="display:flex;gap:7px;align-items:center">
+          <span class="pill">${on?'启用':'已停用'}</span>
+          ${gw!=='tts'?`<label style="display:flex;align-items:center;gap:4px;font-size:12px;color:var(--sub)">
+            并发<input type="number" min="1" max="32" value="${g.rate_limit?.max_concurrency||1}"
+              style="width:50px;padding:2px 6px;background:var(--panel2);border:1px solid var(--line);border-radius:4px;color:var(--txt);font-size:12px"
+              onclick="event.stopPropagation()"
+              onchange="mgUpdateConcurrency('${gw}','${esc(g.name)}',this.value)"
+              title="修改后点保存生效，重启网关后需重新调整">
+          </label>`:''}
+          <button class="mini" onclick="event.stopPropagation(); openKeyModal('${gw}','${esc(g.name)}')">密钥</button>
+          ${moveOps}
+          <button class="mini ${on?'stop':'go'}" onclick="event.stopPropagation(); mgToggleGroup('${gw}','${esc(g.name)}')">${on?'停用整组':'启用整组'}</button>
+          <button class="mini stop" onclick="event.stopPropagation(); mgRemoveGroup('${gw}','${esc(g.name)}')">删除整组</button>
+        </div>
+      </div>
+      <div class="gnote">${esc(g.base_url||'本地 / 内置引擎')} ${esc(g.endpoint||'')}${g.kind?' · '+esc(g.kind):''}${isTts&&g.tts_omit_voice?' · omit_voice':''}</div>
+      ${isTts?'<div class="gnote">'+esc(g.tts_reason||'')+'</div>':''}
+      <div class="mlist">${rows||'<div class="empty">'+(isTts?'该引擎暂无模型':'该组暂无模型')+'</div>'}</div>
+    </div>`;
+  }).join("")+'</div>';
+}
+async function mgToggleModel(gw,group,model){await mgPost({gw,action:'toggle_model',group,model});}
+// 单模型连通性测试: 网关发 1 个 max_tokens=1 的极小请求, 只回答"现在能不能通"。
+// 不 fallback、不进冷却、不改配置, 纯观测。
+const MT_KIND={FREE:'通畅',TIMEOUT:'超时无响应',NOACCESS:'无权限(401/403)',
+  PAID:'额度/付费限制',UNSUPPORTED:'不支持该模型',GONE:'已下线',
+  UPSTREAM:'上游内部故障',RATELIMIT:'被限流',QUOTA:'配额耗尽',ERROR:'出错',
+  PANELERR:'面板侧失败'};
+async function mgTestModel(gw,group,model,tid){
+  if(gw!=='llm'){toast('暂不支持','目前只有 LLM 网关提供模型自检','warn');return;}
+  const el=document.getElementById(tid);
+  if(!el)return;
+  el.className='mtest testing';el.textContent='测试中…';el.title='';
+  try{
+    const r=await fetch('/api/model-test',{method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({gw,group,model})});
+    const d=await r.json();
+    if(d.ok){
+      el.className='mtest ok';el.textContent=`✓ ${d.ms}ms`;
+      el.title=`通畅 · ${d.kind} · 超时阈值 ${d.timeout_sec}s · Key ${d.key||'—'}`;
+      return;
+    }
+    const kind=d.kind||'ERROR';
+    el.className='mtest bad';
+    el.textContent='✗ '+(MT_KIND[kind]||kind)+(d.ms?` · ${d.ms}ms`:'');
+    el.title=[d.detail||d.error||'',d.key?('Key '+d.key):''].filter(Boolean).join(' · ');
+  }catch(e){
+    el.className='mtest bad';el.textContent='✗ 面板请求失败';el.title=String(e);
+  }
+}
+function toggleGroupFold(groupId){
+  const card=document.getElementById('g-'+groupId);
+  if(card) card.classList.toggle('collapsed');
+}
+async function mgRemoveModel(gw,group,model){
+  if(!confirm('确认删除模型 '+model+' ?'))return;
+  await mgPost({gw,action:'remove_model',group,model});
+}
+async function mgToggleGroup(gw,name){await mgPost({gw,action:'toggle_group',name});}
+async function mgRemoveGroup(gw,name){
+  const what=gw==='tts'?('TTS 引擎源 '+name):('整个模型组 '+name);
+  if(!confirm('确认删除 '+what+' ?\n该组下的所有模型将一并删除, 且会写入配置文件(重启网关后仍生效)。'))return;
+  await mgPost({gw,action:'remove_group',name});
+}
+// TTS 特有：引擎链顺序即优先级
+async function mgMoveGroup(gw,name,direction){await mgPost({gw,action:'move_group',name,direction});}
+async function mgSetAbbr(gw,group,model,val){await mgPost({gw,action:'update_model',group,model,abbr:val});}
+async function mgUpdateConcurrency(gw,group,val){
+  const mc=Math.max(1,Math.min(32,parseInt(val)||1));
+  await mgPost({gw,action:'update_concurrency',name:group,concurrency:mc});
+}
+async function mgPost(body){
+  busy(true,'正在保存配置…');let ok=false,msg='';
+  try{
+    const r=await fetch('/api/manage',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    const d=await r.json();ok=!!d.ok;msg=d.error||d.msg||'';
+  }catch(e){msg='请求失败: '+e;}
+  busy(false);
+  toast(ok?'配置已保存':'操作失败', msg||(ok?'':'未知错误'), ok?'ok':'err');
+  if(ok)loadManage();
+}
+// ---------- 通用模态框 ----------
+function openModal(html){$("#modal-box").innerHTML=html;$("#modal-mask").classList.add("on");}
+function closeModal(){$("#modal-mask").classList.remove("on");$("#modal-box").innerHTML='';}
+document.addEventListener('keydown',e=>{
+  if(e.key==='Escape' && $("#modal-mask").classList.contains("on"))closeModal();
+});
+
+// ---------- 全部展开 / 收拢 ----------
+function foldAllGroups(collapsed){
+  document.querySelectorAll('#mview .gcard').forEach(c=>c.classList.toggle('collapsed',!!collapsed));
+}
+
+// ---------- 添加模型 (模态框 + 智能输入) ----------
+function showAddModel(){
+  if($("#mgw").value==='tts'){showAddModelTts();return;}
+  openModal(`
+    <div class="mhead"><h3>添加模型</h3><span class="close" onclick="closeModal()">×</span></div>
+    <div class="mbody"><form class="mform" onsubmit="return false">
+      <div class="fg"><label>目标模型组</label>
+        <div class="smart-wrap">
+          <input id="am-group" class="mtext" placeholder="输入或选择已有组名" autocomplete="off"
+            oninput="smartGroupInput(this)" onfocus="smartGroupInput(this)"
+            onblur="setTimeout(()=>{$('#am-group-drop').style.display='none'},160)">
+          <div id="am-group-drop" class="smart-drop" style="display:none"></div>
+        </div>
+      </div>
+      <div class="fg"><label>模型名</label><input id="am-model" class="mtext" placeholder="如 my-new-model"></div>
+      <div class="fg"><label>缩写(可选)</label><input id="am-abbr" class="mtext" placeholder="留空自动推导, 如 zp3f"></div>
+      <div class="fg"><label>API Key(可选)</label><input id="am-key" class="mtext" placeholder="仅新建组时生效; 留空=免密钥; env:XXX; 或明文(自动加密)"></div>
+      <div class="fg"><label>base_url(新建组)</label><input id="am-base" class="mtext" placeholder="新建组必填, 如 https://api.x.com/v1"></div>
+      <div class="fg"><label>endpoint</label><input id="am-ep" class="mtext" placeholder="默认 /images/generations"></div>
+      <div class="fg"><label>kind</label><input id="am-kind" class="mtext" placeholder="openai / get_binary"></div>
+      <div class="hint">若目标组不存在, 将用以上 base_url/endpoint/kind/Key 新建该组; 若已存在, 仅把模型加入该组(不改动其凭证)。</div>
+    </form></div>
+    <div class="mfoot"><button class="go" onclick="submitAddModel()">确定添加</button><button onclick="closeModal()">取消</button></div>
+  `);
+}
+// TTS 专用：目标引擎源可智能选择，不存在时按表单参数新建引擎源
+function showAddModelTts(){
+  openModal(`
+    <div class="mhead"><h3>添加 TTS 模型</h3><span class="close" onclick="closeModal()">×</span></div>
+    <div class="mbody"><form class="mform" onsubmit="return false">
+      <div class="fg"><label>目标引擎源</label>
+        <div class="smart-wrap">
+          <input id="am-group" class="mtext" placeholder="输入或选择已有引擎源；新名称 = 新建引擎" autocomplete="off"
+            oninput="smartGroupInput(this)" onfocus="smartGroupInput(this)"
+            onblur="setTimeout(()=>{$('#am-group-drop').style.display='none'},160)">
+          <div id="am-group-drop" class="smart-drop" style="display:none"></div>
+        </div>
+      </div>
+      <div class="fg"><label>模型 ID</label><input id="am-model" class="mtext" placeholder="如 tts-1 / higgs-tts-v3 / zh-CN-YunxiNeural"></div>
+      <div class="fg"><label>缩写(可选)</label><input id="am-abbr" class="mtext" placeholder="留空自动推导"></div>
+      <div class="fg"><label>引擎类型(新建源)</label><select id="am-kind" class="mtext">
+        <option value="openai">openai（OpenAI 兼容 /v1/audio/speech）</option>
+        <option value="unrealspeech">unrealspeech（V7 JSON + base64）</option>
+        <option value="edge-tts">edge-tts（内置，免密钥）</option>
+      </select></div>
+      <div class="fg"><label>base_url(新建源)</label><input id="am-base" class="mtext" placeholder="远端引擎必填，如 https://api.boson.ai/v1"></div>
+      <div class="fg"><label>环境变量名(新建源)</label><input id="am-keyenv" class="mtext" placeholder="如 BOSON_API_KEY；留空 = 免密钥"></div>
+      <div class="hint">引擎源已存在时，只把模型加入其候选清单并同步为默认模型；不存在时按以上参数新建源并追加到链尾。保存后自动重启 TTS 网关生效。</div>
+    </form></div>
+    <div class="mfoot"><button class="go" onclick="submitAddModel()">确定添加</button><button onclick="closeModal()">取消</button></div>
+  `);
+}
+async function submitAddModel(){
+  const gw=$("#mgw").value;
+  const body=gw==='tts'
+    ? {gw,action:'add_model',
+       group:$("#am-group").value.trim(),model:$("#am-model").value.trim(),
+       abbr:$("#am-abbr").value.trim(),kind:$("#am-kind").value.trim(),
+       base_url:$("#am-base").value.trim(),api_key_env:$("#am-keyenv").value.trim()}
+    : {gw,action:'add_model',
+       group:$("#am-group").value.trim(),model:$("#am-model").value.trim(),
+       abbr:$("#am-abbr").value.trim(),api_key:$("#am-key").value,
+       base_url:$("#am-base").value.trim(),endpoint:$("#am-ep").value.trim(),
+       kind:$("#am-kind").value.trim()};
+  if(!body.group||!body.model){toast('信息缺失','请填写目标组与模型名','err');return;}
+  await mgPost(body);if($("#modal-mask").classList.contains("on"))closeModal();
+}
+// 智能输入: 随输入过滤已有组名, 点选填入
+function smartGroupInput(el){
+  const drop=$("#am-group-drop");if(!drop)return;
+  const q=el.value.trim().toLowerCase();
+  const names=(window._groupNames||[]).filter(n=>!q||n.toLowerCase().includes(q));
+  if(!names.length){drop.style.display='none';return;}
+  drop.innerHTML=names.map(n=>`<div class="opt" data-v="${esc(n)}" onmousedown="pickSmartGroup(this)">${esc(n)}</div>`).join("");
+  drop.style.display='block';
+}
+function pickSmartGroup(opt){
+  const v=opt.getAttribute('data-v');const e=$("#am-group");
+  if(e)e.value=v;$("#am-group-drop").style.display='none';
+}
+
+// ---------- 添加模型组 (模态框) ----------
+function showAddGroup(){
+  if($("#mgw").value==='tts'){showAddGroupTts();return;}
+  openModal(`
+    <div class="mhead"><h3>添加模型组</h3><span class="close" onclick="closeModal()">×</span></div>
+    <div class="mbody"><form class="mform" onsubmit="return false">
+      <div class="fg"><label>组名</label><input id="ag-name" class="mtext" placeholder="唯一组名, 如 my-free-group"></div>
+      <div class="fg"><label>base_url</label><input id="ag-base" class="mtext" placeholder="https://api.x.com/v1"></div>
+      <div class="fg"><label>endpoint</label><input id="ag-ep" class="mtext" placeholder="/images/generations"></div>
+      <div class="fg"><label>kind</label><input id="ag-kind" class="mtext" placeholder="openai / get_binary"></div>
+      <div class="fg"><label>API Key(可选)</label><input id="ag-key" class="mtext" placeholder="留空=免密钥; env:XXX; 或明文(自动加密)"></div>
+      <div class="fg"><label>备注(可选)</label><input id="ag-note" class="mtext" placeholder="用途说明"></div>
+    </form></div>
+    <div class="mfoot"><button class="go" onclick="submitAddGroup()">确定创建</button><button onclick="closeModal()">取消</button></div>
+  `);
+}
+// TTS 专用：新建一个引擎源（等价于其他网关的「模型组」）
+function showAddGroupTts(){
+  openModal(`
+    <div class="mhead"><h3>添加 TTS 引擎源</h3><span class="close" onclick="closeModal()">×</span></div>
+    <div class="mbody"><form class="mform" onsubmit="return false">
+      <div class="fg"><label>引擎源名称</label><input id="ag-name" class="mtext" placeholder="唯一名称，如 my-local-tts"></div>
+      <div class="fg"><label>引擎类型</label><select id="ag-kind" class="mtext">
+        <option value="openai">openai（OpenAI 兼容 /v1/audio/speech）</option>
+        <option value="unrealspeech">unrealspeech（V7 JSON + base64）</option>
+        <option value="edge-tts">edge-tts（内置，免密钥，无需 base_url）</option>
+      </select></div>
+      <div class="fg"><label>base_url</label><input id="ag-base" class="mtext" placeholder="远端引擎必填；本地如 http://127.0.0.1:8880/v1"></div>
+      <div class="fg"><label>默认模型 ID</label><input id="ag-model" class="mtext" placeholder="如 tts-1 / kokoro / higgs-tts-v3"></div>
+      <div class="fg"><label>环境变量名(Key)</label><input id="ag-keyenv" class="mtext" placeholder="如 MY_TTS_API_KEY；留空 = 免密钥"></div>
+      <div class="fg"><label>omit_voice</label><select id="ag-omit" class="mtext">
+        <option value="">否（请求携带 voice）</option>
+        <option value="1">是（不传 voice，BosonAI 需要）</option>
+      </select></div>
+      <div class="fg"><label>插入位置</label><select id="ag-pos" class="mtext">
+        <option value="tail">链尾（最低优先级，推荐）</option>
+        <option value="head">链首（最高优先级）</option>
+      </select></div>
+      <div class="fg"><label>初始状态</label><select id="ag-enabled" class="mtext">
+        <option value="1">启用</option><option value="0">停用</option>
+      </select></div>
+      <div class="fg"><label>备注(可选)</label><input id="ag-note" class="mtext" placeholder="用途说明"></div>
+      <div class="hint">引擎链按配置顺序依次尝试。新源默认追加到链尾，不会抢占现有中文配音质量；密钥值请在 shared/env.local.bat 填写，或在「密钥」里直接粘贴明文由面板写入。</div>
+    </form></div>
+    <div class="mfoot"><button class="go" onclick="submitAddGroup()">确定创建</button><button onclick="closeModal()">取消</button></div>
+  `);
+}
+async function submitAddGroup(){
+  const gw=$("#mgw").value;
+  const body=gw==='tts'
+    ? {gw,action:'add_group',
+       name:$("#ag-name").value.trim(),kind:$("#ag-kind").value.trim(),
+       base_url:$("#ag-base").value.trim(),default_model:$("#ag-model").value.trim(),
+       api_key_env:$("#ag-keyenv").value.trim(),omit_voice:$("#ag-omit").value,
+       position:$("#ag-pos").value,enabled:$("#ag-enabled").value==='1',
+       note:$("#ag-note").value.trim()}
+    : {gw,action:'add_group',
+       name:$("#ag-name").value.trim(),base_url:$("#ag-base").value.trim(),
+       endpoint:$("#ag-ep").value.trim(),kind:$("#ag-kind").value.trim(),
+       api_key:$("#ag-key").value,note:$("#ag-note").value.trim()};
+  if(!body.name||(gw!=='tts'&&!body.base_url)){toast('信息缺失','请填写组名与 base_url','err');return;}
+  await mgPost(body);if($("#modal-mask").classList.contains("on"))closeModal();
+}
+
+// ---------- 每组密钥管理 (模态框) ----------
+async function openKeyModal(gw,name){
+  let d;
+  try{d=await (await fetch('/api/manage?gw='+encodeURIComponent(gw))).json();}
+  catch(e){toast('加载失败',e,'err');return;}
+  const g=(d.groups||[]).find(x=>x.name===name);
+  if(!g){toast('组不存在',name,'err');return;}
+  const creds=g.credentials||[];
+  const rows=creds.length?creds.map(c=>`
+    <div class="mrow" style="align-items:flex-start">
+      <span class="mm" style="min-width:150px"><b>${esc(c.id)}</b><br>
+        <span class="mx">${esc(c.label)}</span>${c.fallback?' <span class="mx">· 失败跳下个模型</span>':''}</span>
+      <div style="display:flex;flex-direction:column;gap:6px">
+        <button class="mini" onclick="revealCred('${esc(gw)}','${esc(name)}','${esc(c.id)}',this)">显示明文</button>
+        <button class="mini stop" onclick="delCred('${esc(gw)}','${esc(name)}','${esc(c.id)}')">删除</button>
+      </div>
+      <div id="reveal-${esc(c.id)}" style="flex:1;min-width:130px;font:12px Consolas,monospace;color:var(--sub);word-break:break-all;white-space:pre-wrap"></div>
+    </div>`).join(""):'<div class="empty">该组暂无凭证</div>';
+  const isTts=gw==='tts';
+  openModal(`
+    <div class="mhead"><h3>密钥管理 · ${esc(name)}</h3><span class="close" onclick="closeModal()">×</span></div>
+    <div class="mbody">
+      <div style="font-size:12px;color:var(--sub);margin-bottom:8px">base_url: ${esc(g.base_url||'')} · endpoint: ${esc(g.endpoint||'')}</div>
+      ${isTts?'<div class="hint" style="margin:0 0 10px;color:var(--sub)">TTS 引擎密钥支持三种来源：<b>ref:槽位</b>（集中凭证库，推荐，与「凭证管理」Tab 联动）、<b>env:变量名</b>、<b>明文 key</b>（写入 shared/env.local.bat）。凭证库 ref 改动后自动重启生效。「显示明文」会解密实际值。</div>':''}
+      <div class="mlist" style="margin-top:0">${rows}</div>
+      <h3 style="margin:18px 0 9px">新增 / 轮换凭证</h3>
+      <form class="mform" onsubmit="return false">
+        <div class="fg"><label>凭证 id</label><input id="kc-id" class="mtext" placeholder="如 main / k1 / env2"></div>
+        <div class="fg"><label>${isTts?'密钥值 / 凭证引用':'密钥值'}</label><input id="kc-val" class="mtext" placeholder="${isTts?'留空=免密钥; ref:槽位; env:变量名; 或明文 key':'留空=免密钥; env:XXX; 或明文(自动加密)'}"></div>
+        <div class="hint">${isTts?'填 ref:槽位 = 引用集中凭证库（如 ref:boson#0，推荐）；填 env:变量名 = 只改引用；填明文 = 写入 shared/env.local.bat。每个引擎源只支持一个密钥引用，凭证 id 仅作标识。集中槽位请到「凭证管理」Tab 新建/轮换。':'填写已存在的 id = 轮换(原地覆盖); 填写新 id = 新增凭证。点击「显示明文」可临时查看一次, 关闭弹窗即消失。'}</div>
+      </form>
+    </div>
+    <div class="mfoot"><button class="go" onclick="saveCred('${esc(gw)}','${esc(name)}')">保存凭证</button><button onclick="closeModal()">关闭</button></div>
+  `);
+}
+async function revealCred(gw,name,cid,btn){
+  const box=byId("reveal-"+cid);
+  if(!box){toast('显示失败','未找到凭证显示框 '+cid,'err');btn.disabled=false;return;}
+  btn.disabled=true;btn.textContent='加载中…';
+  try{
+    const r=await fetch('/api/manage',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({gw,action:'reveal_credential',name,cred_id:cid})});
+    const d=await r.json();
+    if(d.ok){
+      // P4: 处理打码响应
+      const masked=d.masked===true;
+      box.textContent=d.value;
+      box.style.color=masked?'var(--warning)':'var(--txt)';
+      if(masked)box.title='已打码: 开启 security.reveal_plaintext=true 可看明文';
+      else box.title='明文模式';
+      btn.textContent=masked?'⚠ 已打码':'已显示';
+    }else{box.textContent='失败: '+(d.error||'');btn.textContent='显示明文';}
+  }catch(e){box.textContent='请求失败: '+e;btn.textContent='显示明文';}
+  btn.disabled=false;
+}
+async function delCred(gw,name,cid){
+  if(!confirm('确认删除凭证 '+cid+' ? 删除后若组无可用密钥, 该组将无法正常调用。'))return;
+  await mgPost({gw,action:'remove_credential',name,cred_id:cid});
+  openKeyModal(gw,name);
+}
+async function saveCred(gw,name){
+  const cid=$("#kc-id").value.trim();
+  if(!cid){toast('信息缺失','请填写凭证 id','err');return;}
+  await mgPost({gw,action:'upsert_credential',name,cred_id:cid,cred_value:$("#kc-val").value.trim()});
+  openKeyModal(gw,name);
+}
+
+// ---------------- 集中凭证管理 ----------------
+let _credData=null;
+async function loadCredentials(){
+  const box=$("#credview");
+  box.innerHTML='<div class="empty">加载中…</div>';
+  let d;
+  try{d=await (await fetch('/api/credentials')).json();}
+  catch(e){box.innerHTML='<div class="empty">加载失败: '+esc(e)+'</div>';return;}
+  if(!d.ok){box.innerHTML='<div class="empty">加载失败: '+esc(d.error||'')+'</div>';return;}
+  _credData=d;
+  $("#cred-summary").textContent=d.count+' 个凭证槽位 · '+d.ref_count+' 处引用'+(d.unused&&d.unused.length?' · '+d.unused.length+' 个未引用':'');
+  if(!d.credentials.length){box.innerHTML='<div class="empty">凭证库为空。点击「新建凭证槽位」开始。</div>';return;}
+  // 按 provider 分组
+  const byProv={};
+  d.credentials.forEach(c=>{(byProv[c.provider||'其他']=byProv[c.provider||'其他']||[]).push(c);});
+  const groups=Object.keys(byProv).sort().map(p=>{
+    const rows=byProv[p].map(c=>{
+      const used=c.used_by.length?c.used_by.map(u=>{
+        const eu=encodeURIComponent(u);
+        return `<span class="pill" style="margin:1px 3px 1px 0">${esc(u)} <a href="javascript:;" title="解除此引用" style="color:var(--red);cursor:pointer;font-weight:700;margin-left:2px" onclick="unbindRef('${eu}',this)">×</a></span>`;
+      }).join(''):'<span class="mx">未引用</span>';
+      return `<div class="mrow" style="align-items:flex-start">
+        <span class="mm" style="min-width:190px"><b>${esc(c.id)}</b><br><span class="mx">${esc(c.label||'')}</span></span>
+        <div style="display:flex;flex-direction:column;gap:4px;min-width:120px">
+          <span class="mx">指纹 ${esc(c.fingerprint||'—')}${c.has_value?'':' · 空值'}</span>
+          <div style="line-height:1.6">${used}</div>
+        </div>
+        <div style="display:flex;gap:5px;margin-left:auto;flex-wrap:wrap;justify-content:flex-end">
+          <button class="mini" onclick="editCredential('${esc(c.id)}')">轮换 Key</button>
+          <button class="mini" onclick="revealCredential('${esc(c.id)}',this)">显示明文</button>
+          <button class="mini" onclick="bindRefForm('${esc(c.id)}')">绑定引用</button>
+          <button class="mini stop" onclick="deleteCredential('${esc(c.id)}')">删除</button>
+        </div>
+        <div id="crevreveal-${esc(c.id)}" style="flex-basis:100%;font:12px Consolas,monospace;color:var(--sub);word-break:break-all;white-space:pre-wrap"></div>
+      </div>`;
+    }).join('');
+    return `<div class="mgroup"><div class="mhead"><h3>${esc(p)}</h3><span class="mx">${byProv[p].length} 槽位</span></div><div class="mlist">${rows}</div></div>`;
+  }).join('');
+  box.innerHTML=groups;
+}
+function _credForm(slot,forNew){
+  const c=forNew?{id:'',label:'',provider:'',note:''}:(_credData.credentials.find(x=>x.id===slot)||{id:slot,label:'',provider:'',note:''});
+  openModal(`
+    <div class="mhead"><h3>${forNew?'新建':'轮换'}凭证 · ${esc(c.id||'新槽位')}</h3><span class="close" onclick="closeModal()">×</span></div>
+    <div class="mbody">
+      <form class="mform" onsubmit="return false">
+        <div class="fg"><label>槽位 id</label><input id="cf-id" class="mtext" value="${esc(c.id)}" placeholder="如 zhipu#main / agnes#k1" ${forNew?'':'disabled'}></div>
+        <div class="fg"><label>显示名</label><input id="cf-label" class="mtext" value="${esc(c.label||'')}" placeholder="如 智谱主 key"></div>
+        <div class="fg"><label>服务商</label><input id="cf-prov" class="mtext" value="${esc(c.provider||'')}" placeholder="如 zhipu"></div>
+        <div class="fg"><label>API Key</label><input id="cf-val" class="mtext" type="password" placeholder="${forNew?'粘贴明文 key':'留空 = 保持不变；粘贴新 key = 轮换'}"></div>
+        <div class="fg"><label>备注</label><input id="cf-note" class="mtext" value="${esc(c.note||'')}" placeholder="可选"></div>
+        <div class="hint">Key 只以 DPAPI 密文落盘，绝不写明文。轮换后自动重启所有引用该槽位的网关。同一个 key 在多个网关复用时，它们指向同一槽位，改一次全部生效。</div>
+      </form>
+    </div>
+    <div class="mfoot"><button class="go" onclick="saveCredential(${forNew?'true':'false'})">${forNew?'创建':'保存'}</button><button onclick="closeModal()">关闭</button></div>
+  `);
+}
+function showNewCredential(){if(!_credData)return;_credForm('',true);}
+function editCredential(slot){_credForm(slot,false);}
+async function saveCredential(forNew){
+  const btn = document.querySelector('#modal-mask .mfoot .go');
+  const origText = btn ? btn.textContent : '';
+  if(btn){btn.disabled=true;btn.textContent=forNew?'创建中…':'保存中…';}
+  try{
+    const id=( $("#cf-id").value||'').trim();
+    if(!id){toast('信息缺失','请填写槽位 id','err');return;}
+    const body={action:'upsert',id,label:$("#cf-label").value.trim(),provider:$("#cf-prov").value.trim(),note:$("#cf-note").value.trim(),value:$("#cf-val").value.trim()};
+    let d;
+    try{d=await (await fetch('/api/credentials',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})).json();}
+    catch(e){toast('保存失败',String(e),'err');return;}
+    if(!d.ok){toast('保存失败',d.error||'','err');return;}
+    toast('✓ 已保存',d.msg||'','ok');
+    closeModal();
+    loadCredentials();
+  }finally{if(btn){btn.disabled=false;btn.textContent=origText;}}
+}
+async function revealCredential(slot,btn){
+  const box=byId("crevreveal-"+slot);
+  if(!box){toast('显示失败','未找到凭证显示框 '+slot,'err');btn.disabled=false;return;}
+  btn.disabled=true;btn.textContent='加载中…';
+  try{
+    const d=await (await fetch('/api/credentials',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'reveal',id:slot})})).json();
+    if(d.ok){
+      // P4: 处理打码响应
+      const masked=d.masked===true;
+      box.textContent=d.value;
+      box.style.color=masked?'var(--warning)':'var(--txt)';
+      if(masked)box.title='已打码: 开启 security.reveal_plaintext=true 可看明文';
+      else box.title='明文模式';
+      btn.textContent=masked?'⚠ 已打码':'已显示';
+    }else{box.textContent='失败: '+(d.error||'');btn.textContent='显示明文';}
+  }catch(e){box.textContent='请求失败: '+e;btn.textContent='显示明文';}
+  btn.disabled=false;
+}
+async function deleteCredential(slot){
+  if(!confirm('确认删除凭证槽位 '+slot+' ?\n· 多 key 组的引用会自动解绑, 由同组其他 key 补位\n· 单 key 组(删后该组无密钥)会拦截, 需先在引用旁点 × 解除'))return;
+  let d;
+  try{d=await (await fetch('/api/credentials',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'delete',id:slot})})).json();}
+  catch(e){toast('删除失败',String(e),'err');return;}
+  if(!d.ok){toast('删除失败',d.error||'','err');return;}
+  toast('已删除',d.msg||'','ok');
+  loadCredentials();
+}
+// 解除单处引用 (引用串形如 llm:agnes#k1, 已 encodeURIComponent 传入)
+async function unbindRef(refEnc,el){
+  const ref=decodeURIComponent(refEnc);
+  if(!confirm('确认解除引用 '+ref+' ?\n该组的这把 key 将被移除; 若这是该组唯一 key, 网关会变为无凭证。'))return;
+  if(el){el.textContent='…';el.style.pointerEvents='none';}
+  let d;
+  try{d=await (await fetch('/api/credentials',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'unbind_ref',ref})})).json();}
+  catch(e){toast('解除失败',String(e),'err');loadCredentials();return;}
+  if(!d.ok){toast('解除失败',d.error||'','err');loadCredentials();return;}
+  toast('已解除',d.msg||'','ok');
+  loadCredentials();
+}
+// 绑定引用弹窗: 把某槽位作为一把 key 加到某网关的某组
+function bindRefForm(slot){
+  const targets=(_credData&&_credData.targets)||{};
+  const gws=['llm','image','video','tts'].filter(g=>targets[g]);
+  if(!gws.length){toast('无法绑定','未取得可绑定目标','err');return;}
+  const gwOpts=gws.map(g=>'<option value="'+esc(g)+'">'+esc(g)+'</option>').join('');
+  const firstGroups=(targets[gws[0]]||[]).map(x=>'<option value="'+esc(x)+'">'+esc(x)+'</option>').join('');
+  openModal(`
+    <div class="mhead"><h3>绑定引用 · ${esc(slot)}</h3><span class="close" onclick="closeModal()">×</span></div>
+    <div class="mbody">
+      <form class="mform" onsubmit="return false">
+        <div class="fg"><label>网关</label><select id="br-gw" class="mtext" onchange="bindRefGroups()">${gwOpts}</select></div>
+        <div class="fg"><label>组 / 引擎源</label><select id="br-group" class="mtext"></select></div>
+        <div class="fg"><label>凭证 id（留空自动生成 k0/k1…）</label><input id="br-cid" class="mtext" placeholder="如 main / k3"></div>
+        <div class="fg"><label>目标槽位</label><input class="mtext" value="${esc(slot)}" disabled></div>
+      </form>
+    </div>
+    <div class="mfoot"><button class="go" onclick="saveBindRef('${esc(slot)}')">绑定</button><button onclick="closeModal()">关闭</button></div>
+  `);
+  bindRefGroups(firstGroups);
+}
+function bindRefGroups(preset){
+  const gw=$("#br-gw")?$("#br-gw").value:null;
+  const sel=$("#br-group");
+  if(!gw||!sel)return;
+  const list=preset||((_credData&&_credData.targets&&_credData.targets[gw])||[]);
+  sel.innerHTML=list.map(x=>'<option value="'+esc(x)+'">'+esc(x)+'</option>').join('');
+}
+async function saveBindRef(slot){
+  const btn = document.querySelector('#modal-mask .mfoot .go');
+  if(btn){btn.disabled=true;btn.textContent='绑定中…';}
+  try{
+    const gw=$("#br-gw").value, group=$("#br-group").value, cred_id=$("#br-cid").value.trim();
+    if(!group){toast('信息缺失','该网关下没有可选组','err');return;}
+    let d;
+    try{d=await (await fetch('/api/credentials',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'bind_ref',id:slot,gw,group,cred_id})})).json();}
+    catch(e){toast('绑定失败',String(e),'err');return;}
+    if(!d.ok){toast('绑定失败',d.error||'','err');return;}
+    toast('✓ 已绑定',d.msg||'','ok');
+    closeModal();loadCredentials();
+  }finally{if(btn){btn.disabled=false;btn.textContent='绑定';}}
+}
+
+function switchTab(name){
+  document.querySelectorAll('.tabpane').forEach(p=>p.classList.remove('active'));
+  document.querySelectorAll('.navbtn').forEach(b=>b.classList.toggle('active',b.dataset.tab===name));
+  const pane=document.getElementById('tab-'+name);
+  if(pane)pane.classList.add('active');
+  if(name==='manage')loadManage();
+  if(name==='credentials')loadCredentials();
+  if(name==='logs'){loadEvents();loadGlobalLog(true);}
+  if(name==='security')loadSecuritySettings();
+  if(['llm','image','video','tts'].includes(name))loadLog(name,true);
+}
+
+// ---------- P4: 安全设置 Tab (可操作开关) ----------
+let _secData=null;
+const SEC_FIELDS=[
+  {key:'auth_enabled',     label:'鉴权 (auth.enabled)',
+   off:'所有写操作无需认证（默认）',
+   on :'写端点需带 X-Panel-Token（需先配置服务端 EG_PANEL_TOKEN）'},
+  {key:'cors_allow_all',   label:'CORS (cors_allow_all)',
+   off:'同源（默认）— 仅同源调用，更安全',
+   on :'任何域名可跨域调用（暴露公网时必须配合鉴权）'},
+  {key:'reveal_plaintext', label:'reveal_plaintext',
+   off:'打码（默认）— 前4后4中间星号，泄露风险低',
+   on :'凭证值完整显示明文（不安全）'},
+];
+async function loadSecuritySettings(){
+  try{
+    const d=await (await fetch('/api/security')).json();
+    _secData=d;
+    document.getElementById('sec-body').innerHTML=SEC_FIELDS.map(f=>{
+      const on=!!d[f.key];
+      return `<tr>
+        <td><code>${esc(f.label)}</code></td>
+        <td><button class="sec-toggle ${on?'on':''}" data-key="${f.key}" onclick="toggleSecurity('${f.key}',this)"
+              title="点击${on?'关闭':'开启'}">${on?'● 已开':'○ 已关'}</button></td>
+        <td class="ts">${esc(on?f.on:f.off)}</td>
+      </tr>`;
+    }).join('');
+    document.getElementById('sec-token-status').innerHTML=d.token_configured
+      ?'<span class="pill" style="background:#eaf3de;color:#175c0a">✓ 服务端 EG_PANEL_TOKEN 已配置</span>'
+      :'<span class="pill" style="background:#faece7;color:#993c1d">✗ 服务端 EG_PANEL_TOKEN 未配置（开启鉴权前必须设置）</span>';
+    const ti=document.getElementById('sec-token-input');
+    if(ti && !ti.value && window._panel_token) ti.value=window._panel_token;
+  }catch(e){
+    document.getElementById('sec-body').innerHTML='<tr><td colspan="3" class="empty">加载失败: '+esc(e)+'</td></tr>';
+  }
+}
+async function toggleSecurity(key,btn){
+  if(!_secData)return;
+  const cur=!!_secData[key], next=!cur;
+  btn.disabled=true;btn.textContent='保存中…';
+  try{
+    const r=await fetch('/api/security',{method:'POST',
+      headers:{'Content-Type':'application/json',...(window._panel_token?{'X-Panel-Token':window._panel_token}:{})},
+      body:JSON.stringify({[key]:next})});
+    const d=await r.json();
+    if(!d.ok){toast('设置失败',d.error||'','err');btn.disabled=false;btn.textContent=cur?'● 已开':'○ 已关';return;}
+    toast('已生效',(SEC_FIELDS.find(f=>f.key===key)?.label||key)+' → '+(next?'开启':'关闭'),'ok');
+    await loadSecuritySettings();
+  }catch(e){
+    toast('设置失败',String(e),'err');
+    btn.disabled=false;btn.textContent=cur?'● 已开':'○ 已关';
+  }
+}
+async function applySecToken(){
+  const token=document.getElementById('sec-token-input').value.trim();
+  if(!token){toast('提示','请先填写 Token','err');return;}
+  localStorage.setItem('panel_token',token);
+  window._panel_token=token;
+  toast('已保存','浏览器 Token 已记录，后续请求自动注入 X-Panel-Token','ok');
+  loadSecuritySettings();
+}
+async function clearSecToken(){
+  localStorage.removeItem('panel_token');
+  window._panel_token=null;
+  const ti=document.getElementById('sec-token-input');if(ti)ti.value='';
+  toast('已清除','浏览器 Token 已移除','ok');
+  loadSecuritySettings();
+}
+
+// 页面加载时自动注入 Token（从 localStorage 读取）
+(function(){
+  const stored=localStorage.getItem('panel_token');
+  if(stored){
+    window._panel_token=stored;
+    // 重写 mgPost 和 fetch 包装以注入 header
+    const origMgPost=window.mgPost;
+    if(origMgPost)window.mgPost=async function(body){
+      body.headers={...(body.headers||{}),'X-Panel-Token':stored};
+      return origMgPost(body);
+    };
+  }
+})();
+
+function enhCard(k,v){return `<div class="enhcard"><div class="k">${esc(k)}</div><div class="v">${v}</div></div>`;}
+
+async function loadConfig(){
+  try{
+    const d=await (await fetch('/api/config')).json();
+    const cv=document.getElementById('corever');
+    if(cv)cv.textContent='core v'+esc(d.core_version||'?');
+    const ports=d.ports||{}, pr=d.protocols||{}, fu=d.fusion||{}, ca=d.cache||{};
+    const eo=document.getElementById('enh-overview');
+    if(eo)eo.innerHTML=[
+      enhCard('端口配置',Object.keys(ports).map(k=>k+':'+ports[k]).join(' · ')),
+      enhCard('多协议适配',Object.keys(pr).map(k=>k+' '+(pr[k]?'✓':'✗')).join(' · ')),
+      enhCard('响应缓存',(ca.enabled?'已启用':'已关闭')+' · TTL '+(ca.ttl_sec||0)+'s'),
+      enhCard('Fusion 融合',(fu.enabled?'已启用':'已关闭')+' · '+(fu.size||0)+' 模型'),
+      enhCard('虚拟模型',(fu.names||[]).join(' / ')||'—'),
+      enhCard('网关数',(d.gateways||[]).length+' 个')
+    ].join('');
+    (d.gateways||[]).forEach(g=>{
+      const e=document.getElementById('enh-'+g.name);
+      if(e)e.innerHTML=[
+        enhCard('监听端口',':'+g.port),
+        enhCard('分层骨架','Router / Middleware / Strategy'),
+        enhCard('响应缓存',(ca.components||[]).includes(g.name)?'已启用':'未启用'),
+        enhCard('端点','GET /admin/routes · /admin/enhanced')
+      ].join('');
+    });
+  }catch(e){}
+}
+
+async function loadEvents(){
+  try{
+    const d=await (await fetch('/api/events')).json();
+    const box=document.getElementById('events');
+    if(box)box.innerHTML=(d.events||[]).slice().reverse().slice(0,80).map(e=>
+      `<div class="evrow">${fmtClock(e.ts,true)} · <b>${esc(e.component||'')}</b> · ${esc(e.event||'')} · ${esc(
+        Object.keys(e).filter(k=>!['ts','event','component'].includes(k))
+          .map(k=>k+'='+JSON.stringify(e[k])).join(' ').slice(0,160))}</div>`).join("")
+      ||'<div class="empty">暂无增强事件</div>';
+    const pg=d.per_gateway||{};
+    Object.keys(pg).forEach(name=>{
+      const p=pg[name], e=document.getElementById('enh-'+name);
+      if(!e)return;
+      const cache=(p.cache&&p.cache.entries!=null)?p.cache:null;
+      const evc=p.events||{};
+      e.innerHTML=[
+        enhCard('监听端口',':'+(p.ports&&p.ports[name]||'—')),
+        enhCard('缓存命中',cache?cache.hits+' 次 / '+cache.entries+' 条':'—'),
+        enhCard('事件计数',Object.keys(evc).length?Object.keys(evc).map(k=>k+':'+evc[k]).slice(0,3).join(' · '):'无'),
+        enhCard('分层骨架','Router · Pipeline · Observer')
+      ].join('');
+    });
+  }catch(e){}
+}
+
+async function loadGlobalLog(force){
+  const gw=(document.getElementById('loggw')||{}).value||'llm';
+  const box=document.getElementById('log-global');if(!box)return;
+  try{
+    const d=await (await fetch('/api/log?gw='+gw+'&n=300')).json();
+    box.textContent=(d.lines||[]).join('\n');
+    if(force)box.scrollTop=box.scrollHeight;
+  }catch(e){}
+}
+
+['llm','image','video'].forEach(trackScroll);
+switchTab('overview');
+load();
+timer=setInterval(load,3000);
+loadManage();
+</script>
+</body>
+</html>

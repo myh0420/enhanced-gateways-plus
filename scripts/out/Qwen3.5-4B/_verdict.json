@@ -1,0 +1,27 @@
+[
+  {
+    "test": "T1 词频函数",
+    "verdict": "PASS",
+    "detail": "[{\"got\": {\"world\": 3, \"hello\": 2, \"a\": 1}, \"exp\": {\"world\": 3, \"hello\": 2, \"a\": 1}, \"ok\": true}, {\"got\": {\"three\": 3, \"two\": 2, \"one\": 1}, \"exp\": {\"three\": 3, \"two\": 2, \"one\": 1}, \"ok\": true}]"
+  },
+  {
+    "test": "T2 最长回文",
+    "verdict": "PASS",
+    "detail": "6/6 例通过 | [{\"s\": \"babad\", \"got\": \"bab\", \"want\": [\"bab\", \"aba\"], \"ok\": true}, {\"s\": \"cbbd\", \"got\": \"bb\", \"want\": \"bb\", \"ok\": true}, {\"s\": \"a\", \"got\": \"a\", \"want\": \"a\", \"ok\": true}, {\"s\": \"aba\", \"got\": \"aba\", \"want\": \"aba\", \"ok\": true}, {\"s\": \"forgeeksskeegfor\", \"got\": \"g"
+  },
+  {
+    "test": "T3 查bug",
+    "verdict": "PASS",
+    "detail": "4项实测 4/4 | 除零=True(returned 0) 负数=True(得-2) 空表=True"
+  },
+  {
+    "test": "T5 三陷阱",
+    "verdict": "FAIL",
+    "detail": "0/3 题答对 | {'闭包 [2,2,2]': False, '默认参数 [1],[1,2]': False, '浅拷贝 [[5,0],[5,0]]': False}"
+  },
+  {
+    "test": "T6 CLI小工具",
+    "verdict": "PARTIAL",
+    "detail": "4/5 | 格式 top='the:3,fox:3,quick:1,' | rc=0 missing_rc=1 stderr=yes"
+  }
+]

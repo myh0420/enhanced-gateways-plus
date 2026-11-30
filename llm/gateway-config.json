@@ -1,0 +1,5591 @@
+{
+  "listen": {
+    "host": "127.0.0.1",
+    "port": 8797
+  },
+  "credential_pool_enabled": true,
+  "concurrent_probe": true,
+  "probe_timeout_sec": 8,
+  "max_probe_workers": 3,
+  "cooldown_seconds": {
+    "rate_limited": 60,
+    "server_error": 30,
+    "timeout": 120,
+    "upstream_fault": 60,
+    "upstream_fault_max": 1800,
+    "auth_error": 3600
+  },
+  "request_timeout_sec": 45,
+  "stream_timeout_sec": 25,
+  "log_path": "logs/gateway.log",
+  "usage_state_path": "usage-state.json",
+  "models_json_path": "%USERPROFILE%/.workbuddy/models.json",
+  "groups": [
+    {
+      "name": "requesty",
+      "shared_daily_limit": 200,
+      "base_url": "https://router.requesty.ai/v1",
+      "credentials": [
+        {
+          "id": "main",
+          "value": "ref:requesty#0",
+          "order": 0,
+          "fallback_to_next_model": false
+        }
+      ],
+      "members": [
+        {
+          "model": "google/gemma-4-31b-it",
+          "vision": true,
+          "tools": true,
+          "ctx": 262144,
+          "reasoning": true,
+          "order": 1,
+          "capabilities": [
+            "text",
+            "image"
+          ]
+        },
+        {
+          "model": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
+          "vision": true,
+          "tools": true,
+          "ctx": 131072,
+          "reasoning": true,
+          "order": 3,
+          "capabilities": [
+            "text",
+            "image"
+          ]
+        },
+        {
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "vision": false,
+          "tools": true,
+          "ctx": 1048576,
+          "reasoning": true,
+          "order": 6,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "nvidia/nemotron-3.5-lightning-30b-a3b",
+          "vision": false,
+          "tools": true,
+          "ctx": 1048576,
+          "reasoning": true,
+          "order": 100,
+          "auto": true,
+          "capabilities": [
+            "text"
+          ]
+        }
+      ],
+      "accept_capabilities": [
+        "text"
+      ],
+      "auto_discover": {
+        "require_free": true,
+        "probe_before_add": false,
+        "fetch_deadline_sec": 30,
+        "timeout_sec": 10,
+        "max_members": 50
+      }
+    },
+    {
+      "name": "agnes",
+      "shared_daily_limit": 0,
+      "base_url": "https://apihub.agnes-ai.com/v1",
+      "request_timeout_sec": 120,
+      "credentials": [
+        {
+          "id": "k0",
+          "value": "ref:agnes#0",
+          "order": 0,
+          "fallback_to_next_model": false,
+          "enabled": false
+        },
+        {
+          "id": "k2",
+          "value": "ref:agnes#2",
+          "order": 2,
+          "fallback_to_next_model": false
+        },
+        {
+          "id": "k1",
+          "value": "ref:agnes#1",
+          "order": 3,
+          "fallback_to_next_model": true
+        }
+      ],
+      "members": [
+        {
+          "model": "agnes-2.5-flash",
+          "vision": true,
+          "tools": true,
+          "ctx": 512000,
+          "reasoning": true,
+          "order": 1,
+          "capabilities": [
+            "text",
+            "image"
+          ],
+          "enabled": false,
+          "recovered_at": "2026-11-20 10:20:36"
+        },
+        {
+          "model": "agnes-3.0-flash",
+          "vision": false,
+          "tools": true,
+          "ctx": 512000,
+          "reasoning": false,
+          "order": 2,
+          "capabilities": [
+            "text"
+          ],
+          "enabled": true,
+          "recovered_at": "2026-11-20 10:20:36"
+        }
+      ],
+      "accept_capabilities": [
+        "text"
+      ],
+      "rate_limit": {
+        "max_concurrency": 4
+      }
+    },
+    {
+      "name": "kilo",
+      "shared_daily_limit": 0,
+      "base_url": "https://api.kilo.ai/api/gateway",
+      "skip_siblings_on_ratelimit": true,
+      "credentials": [
+        {
+          "id": "auto",
+          "value": "env:KILO_API_KEY",
+          "order": 0,
+          "fallback_to_next_model": false
+        }
+      ],
+      "members": [
+        {
+          "model": "kilo-auto/free",
+          "vision": false,
+          "tools": false,
+          "ctx": 256000,
+          "reasoning": true,
+          "order": 20,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "nvidia/nemotron-3-ultra-550b-a55b:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 1000000,
+          "reasoning": true,
+          "order": 21,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "nvidia/nemotron-3.5-lightning:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 1000000,
+          "reasoning": true,
+          "order": 23,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 262144,
+          "reasoning": true,
+          "order": 24,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "nvidia/nemotron-3.5-super-vl:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 131072,
+          "reasoning": false,
+          "order": 26,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "kilo-auto/efficient",
+          "vision": false,
+          "tools": false,
+          "ctx": 262144,
+          "reasoning": false,
+          "order": 100,
+          "auto": true,
+          "capabilities": [
+            "text"
+          ],
+          "enabled": false,
+          "disabled_reason": "NOACCESS: You need to sign in to use this model.",
+          "disabled_at": "2026-11-24 20:47:17"
+        },
+        {
+          "model": "kilo-auto/frontier",
+          "vision": false,
+          "tools": false,
+          "ctx": 262144,
+          "reasoning": false,
+          "order": 101,
+          "auto": true,
+          "capabilities": [
+            "text"
+          ],
+          "enabled": false,
+          "disabled_reason": "NOACCESS: You need to sign in to use this model.",
+          "disabled_at": "2026-11-24 20:47:19"
+        },
+        {
+          "model": "kilo-auto/balanced",
+          "vision": false,
+          "tools": false,
+          "ctx": 262144,
+          "reasoning": false,
+          "order": 102,
+          "auto": true,
+          "capabilities": [
+            "text"
+          ],
+          "enabled": false,
+          "disabled_reason": "NOACCESS: You need to sign in to use this model.",
+          "disabled_at": "2026-11-24 20:47:19"
+        },
+        {
+          "model": "kilo-auto/small",
+          "vision": false,
+          "tools": false,
+          "ctx": 262144,
+          "reasoning": false,
+          "order": 103,
+          "auto": true,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "liquid/lfm-3-1.7b:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 262144,
+          "reasoning": false,
+          "order": 100,
+          "auto": true,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "baidu/ernie-5.5-flash-preview:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 262144,
+          "reasoning": false,
+          "order": 100,
+          "auto": true,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "particle-ai/particle-1:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 262144,
+          "reasoning": false,
+          "order": 100,
+          "auto": true,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "recursive/flint-v1.0:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 262144,
+          "reasoning": false,
+          "capabilities": [
+            "text"
+          ],
+          "order": 102,
+          "auto": true
+        }
+      ],
+      "request_timeout_sec": 25,
+      "accept_capabilities": [
+        "text"
+      ],
+      "auto_discover": {
+        "require_free": true,
+        "probe_before_add": false,
+        "fetch_deadline_sec": 30,
+        "timeout_sec": 10,
+        "max_members": 50
+      }
+    },
+    {
+      "name": "ovhcloud",
+      "shared_daily_limit": 0,
+      "base_url": "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1",
+      "request_timeout_sec": 30,
+      "skip_siblings_on_ratelimit": true,
+      "credentials": [
+        {
+          "id": "free",
+          "value": "",
+          "order": 0,
+          "fallback_to_next_model": false
+        }
+      ],
+      "members": [
+        {
+          "model": "Qwen3.8-27B",
+          "vision": false,
+          "tools": true,
+          "ctx": 131072,
+          "reasoning": true,
+          "order": 50,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "gpt-oss-120b",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 101,
+          "auto": true,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "Qwen3.6-27B",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 102,
+          "auto": true,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "Qwen3.5-397B-A17B",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 103,
+          "auto": true,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "Qwen3.5-9B",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 104,
+          "auto": true,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "gpt-oss-20b",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 105,
+          "auto": true,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "Mistral-Small-3.2-24B-Instruct-2506",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 106,
+          "auto": true,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "Meta-Llama-3_3-70B-Instruct",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 107,
+          "auto": true,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "clef-flash",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "capabilities": [
+            "text"
+          ],
+          "order": 100,
+          "auto": true,
+          "enabled": false,
+          "disabled_reason": "GONE: The model `clef-flash` does not exist.",
+          "disabled_at": "2026-11-24 20:47:58"
+        },
+        {
+          "model": "solaria-3",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "capabilities": [
+            "text"
+          ],
+          "order": 101,
+          "auto": true,
+          "enabled": false,
+          "disabled_reason": "GONE: The model `solaria-3` does not exist.",
+          "disabled_at": "2026-11-24 20:48:00"
+        },
+        {
+          "model": "nemotron3-omni-30b",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "capabilities": [
+            "text"
+          ],
+          "order": 102,
+          "auto": true
+        },
+        {
+          "model": "DeepSeek-V4.1-Flash-1017",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "capabilities": [
+            "text"
+          ],
+          "order": 103,
+          "auto": true
+        },
+        {
+          "model": "qwen3.6-35b-a3b",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "capabilities": [
+            "text"
+          ],
+          "order": 104,
+          "auto": true
+        },
+        {
+          "model": "laguna-xs-2.1",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "capabilities": [
+            "text"
+          ],
+          "order": 105,
+          "auto": true
+        },
+        {
+          "model": "gemma-4-26b-a4b",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "capabilities": [
+            "text"
+          ],
+          "order": 106,
+          "auto": true
+        },
+        {
+          "model": "nemotron3-nano-30b",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "capabilities": [
+            "text"
+          ],
+          "order": 107,
+          "auto": true
+        },
+        {
+          "model": "Olala-v1.0-mini-7A1B",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "capabilities": [
+            "text"
+          ],
+          "order": 100,
+          "auto": true
+        },
+        {
+          "model": "Olala-v1.0-translate",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "capabilities": [
+            "text"
+          ],
+          "order": 101,
+          "auto": true
+        },
+        {
+          "model": "Olala-v1.0-summarise",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "capabilities": [
+            "text"
+          ],
+          "order": 100,
+          "auto": true
+        }
+      ],
+      "accept_capabilities": [
+        "text"
+      ],
+      "auto_discover": {
+        "require_free": true,
+        "probe_before_add": false,
+        "fetch_deadline_sec": 30,
+        "timeout_sec": 10,
+        "max_members": 50
+      }
+    },
+    {
+      "name": "internai",
+      "shared_daily_limit": 0,
+      "base_url": "https://discovery-api.intern-ai.org.cn/v1",
+      "credentials": [
+        {
+          "id": "main",
+          "value": "ref:internai#0",
+          "order": 0,
+          "fallback_to_next_model": false
+        }
+      ],
+      "members": [
+        {
+          "model": "intern-s2",
+          "vision": false,
+          "tools": true,
+          "ctx": 131072,
+          "reasoning": false,
+          "order": 1,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "Atria-Dawn-Preview",
+          "vision": false,
+          "tools": true,
+          "ctx": 131072,
+          "reasoning": false,
+          "order": 2,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "Agents-A1",
+          "vision": true,
+          "tools": true,
+          "ctx": 262144,
+          "reasoning": false,
+          "order": 3,
+          "capabilities": [
+            "text",
+            "image"
+          ]
+        },
+        {
+          "model": "Atria-Dawn",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 100,
+          "auto": true,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "Sage-A1.5",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 101,
+          "auto": true,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "Sage-A1.5-Taiyi",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 102,
+          "auto": true,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "deepseek-v4.1-flash-1017",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 106,
+          "auto": true,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "glm-5.3",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 107,
+          "auto": true,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "qwen3.8-27b",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 110,
+          "auto": true,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "kimi-k3.1-pro",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 100,
+          "auto": true,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "Sage-S2.1-Flash",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "capabilities": [
+            "text"
+          ],
+          "order": 100,
+          "auto": true
+        }
+      ],
+      "accept_capabilities": [
+        "text"
+      ],
+      "auto_discover": {
+        "require_free": true,
+        "probe_before_add": false,
+        "fetch_deadline_sec": 30,
+        "timeout_sec": 10,
+        "max_members": 50
+      }
+    },
+    {
+      "name": "modelscope",
+      "shared_daily_limit": 0,
+      "base_url": "https://api-inference.modelscope.cn/v1",
+      "credentials": [
+        {
+          "id": "main",
+          "value": "ref:modelscope#0",
+          "order": 0,
+          "fallback_to_next_model": false
+        }
+      ],
+      "members": [
+        {
+          "model": "MedAIBase/AntAngelMed",
+          "vision": false,
+          "tools": true,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 1,
+          "enabled": false,
+          "disabled_reason": "NOACCESS: 授权令牌无效",
+          "disabled_at": "2026-10-31 23:15:18",
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "MiniMax/MiniMax-M1-80k",
+          "vision": false,
+          "tools": true,
+          "ctx": 80000,
+          "reasoning": false,
+          "order": 2,
+          "enabled": true,
+          "recovered_at": "2026-11-25 08:22:37",
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "MiniMax/MiniMax-M3",
+          "vision": false,
+          "tools": true,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 3,
+          "enabled": false,
+          "disabled_reason": "UNSUPPORTED: Model id : MiniMax/MiniMax-M3 , has no provider supported",
+          "disabled_at": "2026-10-31 23:16:03",
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "OpenGVLab/InternVL3_5-241B-A28B",
+          "vision": true,
+          "tools": true,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 4,
+          "enabled": false,
+          "disabled_reason": "NOACCESS: {\"traceId\":\"2185c34fa39d\",\"msgCode\":\"A0211\",\"msg\":\"user token expired\",\"data\":null,\"success\":false,\"total\":0}",
+          "disabled_at": "2026-10-31 23:15:18",
+          "capabilities": [
+            "text",
+            "image"
+          ]
+        },
+        {
+          "model": "Qwen/Qwen3.5-122B-A10B",
+          "vision": false,
+          "tools": true,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 5,
+          "enabled": true,
+          "recovered_at": "2026-11-25 08:22:42",
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "Qwen/Qwen3.5-27B",
+          "vision": false,
+          "tools": true,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 6,
+          "enabled": true,
+          "recovered_at": "2026-11-25 08:22:44",
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "Qwen/Qwen3.5-35B-A3B",
+          "vision": false,
+          "tools": true,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 7,
+          "enabled": true,
+          "recovered_at": "2026-11-28 10:42:42",
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "Qwen/Qwen3.5-397B-A17B",
+          "vision": false,
+          "tools": true,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 8,
+          "enabled": true,
+          "recovered_at": "2026-11-28 10:42:57",
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "Qwen/Qwen3.8-27B",
+          "vision": false,
+          "tools": true,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 9,
+          "enabled": true,
+          "recovered_at": "2026-11-28 10:42:40",
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "Qwen/Qwen3.8-Flash-Next",
+          "vision": false,
+          "tools": true,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 10,
+          "enabled": true,
+          "recovered_at": "2026-11-28 10:42:41",
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "Shanghai_AI_Laboratory/Intern-S1",
+          "vision": false,
+          "tools": true,
+          "ctx": 256000,
+          "reasoning": true,
+          "order": 11,
+          "enabled": false,
+          "disabled_reason": "NOACCESS: {\"traceId\":\"1e0fa9a54873\",\"msgCode\":\"A0211\",\"msg\":\"user token expired\",\"data\":null,\"success\":false,\"total\":0}",
+          "disabled_at": "2026-10-31 23:15:18",
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "Shanghai_AI_Laboratory/Intern-S1-mini",
+          "vision": false,
+          "tools": true,
+          "ctx": 256000,
+          "reasoning": true,
+          "order": 12,
+          "enabled": false,
+          "disabled_reason": "NOACCESS: {\"traceId\":\"96b324570aa7\",\"msgCode\":\"A0211\",\"msg\":\"user token expired\",\"data\":null,\"success\":false,\"total\":0}",
+          "disabled_at": "2026-10-31 23:15:18",
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "Shanghai_AI_Laboratory/Intern-S2-Preview",
+          "vision": true,
+          "tools": true,
+          "ctx": 256000,
+          "reasoning": false,
+          "order": 13,
+          "enabled": true,
+          "recovered_at": "2026-11-28 10:42:43",
+          "capabilities": [
+            "text",
+            "image"
+          ]
+        },
+        {
+          "model": "XGenerationLab/XiYanSQL-QwenCoder-32B-2412",
+          "vision": false,
+          "tools": true,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 14,
+          "enabled": true,
+          "recovered_at": "2026-11-28 10:42:43",
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "XGenerationLab/XiYanSQL-QwenCoder-32B-2504",
+          "vision": false,
+          "tools": true,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 15,
+          "enabled": true,
+          "recovered_at": "2026-11-28 10:42:44",
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "ZhipuAI/GLM-4.7-Flash",
+          "vision": false,
+          "tools": true,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 16,
+          "enabled": true,
+          "recovered_at": "2026-11-28 10:42:51",
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "ZhipuAI/GLM-5.2",
+          "vision": false,
+          "tools": true,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 17,
+          "enabled": true,
+          "recovered_at": "2026-11-29 11:26:45",
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "deepseek-ai/DeepSeek-V4-Flash-0731",
+          "vision": false,
+          "tools": true,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 18,
+          "enabled": false,
+          "disabled_reason": "UNSUPPORTED: Model id : deepseek-ai/DeepSeek-V4-Flash-0731 , has no provider supported",
+          "disabled_at": "2026-10-31 23:16:03",
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "deepseek-ai/DeepSeek-V4-Pro",
+          "vision": false,
+          "tools": true,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 19,
+          "enabled": false,
+          "disabled_reason": "UNSUPPORTED: Model id : deepseek-ai/DeepSeek-V4-Pro , has no provider supported",
+          "disabled_at": "2026-10-31 23:16:03",
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "deepseek-ai/DeepSeek-V4-Pro-0813",
+          "vision": false,
+          "tools": true,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 20,
+          "enabled": true,
+          "recovered_at": "2026-11-28 10:42:46",
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "deepseek-ai/DeepSeek-V4.1-Flash",
+          "vision": false,
+          "tools": true,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 21,
+          "enabled": false,
+          "disabled_reason": "UNSUPPORTED: Model id : deepseek-ai/DeepSeek-V4.1-Flash , has no provider supported",
+          "disabled_at": "2026-10-31 23:16:03",
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "deepseek-ai/DeepSeek-V4.1-Flash-1017",
+          "vision": false,
+          "tools": true,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 22,
+          "enabled": true,
+          "recovered_at": "2026-11-28 10:42:47",
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "early-access/EA-29B-A4B",
+          "vision": false,
+          "tools": true,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 23,
+          "enabled": false,
+          "disabled_reason": "NOACCESS: 中转服务访问被拒绝:当前应用无权访问模型:telechat-29b",
+          "disabled_at": "2026-10-31 23:15:18",
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "meituan-longcat/LongCat-Flash-Lite",
+          "vision": false,
+          "tools": true,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 24,
+          "enabled": false,
+          "disabled_reason": "UNSUPPORTED: Unsupported model (model=LongCat-Flash-Chat)",
+          "disabled_at": "2026-10-31 23:16:03",
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "mistralai/Mistral-Large-Instruct-2407",
+          "vision": false,
+          "tools": true,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 25,
+          "enabled": true,
+          "recovered_at": "2026-11-28 10:42:48",
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "nex-agi/Nex-N2.5-Pro",
+          "vision": false,
+          "tools": true,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 26,
+          "enabled": true,
+          "recovered_at": "2026-11-28 10:42:48",
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "nex-agi/Nex-N2.5-mini",
+          "vision": false,
+          "tools": true,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 27,
+          "enabled": true,
+          "recovered_at": "2026-11-25 08:22:50",
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "opencompass/CompassJudger-1-32B-Instruct",
+          "vision": false,
+          "tools": true,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 28,
+          "enabled": true,
+          "recovered_at": "2026-11-28 10:42:49",
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "stepfun-ai/Step-3.5-Flash",
+          "vision": false,
+          "tools": true,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 29,
+          "enabled": false,
+          "disabled_reason": "UNSUPPORTED: Model id : stepfun-ai/Step-3.5-Flash , has no provider supported",
+          "disabled_at": "2026-10-31 23:16:03",
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "stepfun-ai/Step-3.7-Flash",
+          "vision": false,
+          "tools": true,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 30,
+          "enabled": false,
+          "disabled_reason": "UNSUPPORTED: Model id : stepfun-ai/Step-3.7-Flash , has no provider supported",
+          "disabled_at": "2026-10-31 23:16:03",
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "stepfun-ai/Step-5-Preview",
+          "vision": false,
+          "tools": true,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 31,
+          "enabled": false,
+          "disabled_reason": "UNSUPPORTED: Model id : stepfun-ai/Step-5-Preview , has no provider supported",
+          "disabled_at": "2026-10-31 23:16:03",
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "moonshotai/Kimi-K3.1-Pro",
+          "vision": false,
+          "tools": true,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 100,
+          "auto": true,
+          "enabled": false,
+          "recovered_at": "2026-11-10 17:09:32",
+          "disabled_reason": "UNSUPPORTED: Model id : moonshotai/Kimi-K3.1-Pro , has no provider supported",
+          "disabled_at": "2026-11-11 11:18:13",
+          "capabilities": [
+            "text"
+          ]
+        }
+      ],
+      "accept_capabilities": [
+        "text"
+      ],
+      "auto_discover": {
+        "require_free": true,
+        "probe_before_add": false,
+        "fetch_deadline_sec": 30,
+        "timeout_sec": 10,
+        "max_members": 50
+      }
+    },
+    {
+      "name": "zhipu",
+      "_note": "智谱开放平台官方直连 (open.bigmodel.cn/api/paas/v4). 官方定价页明确免费的只有 Flash 系列, 其余按量计费 -> 只默认启用 6 个免费档, 11 个付费档已禁用且标记 no_auto_enable. 免费档并发极严 (1~10), 高峰大量 429「该模型当前访问量过大」——这是限流不是失效, 巡检不会误禁用.",
+      "shared_daily_limit": 0,
+      "base_url": "https://open.bigmodel.cn/api/paas/v4",
+      "credentials": [
+        {
+          "id": "main",
+          "value": "ref:zhipu#0",
+          "order": 0,
+          "fallback_to_next_model": true
+        },
+        {
+          "id": "k0",
+          "value": "ref:zhipu#1",
+          "order": 1,
+          "fallback_to_next_model": true
+        }
+      ],
+      "members": [
+        {
+          "model": "glm-4.7-flash",
+          "vision": false,
+          "tools": true,
+          "ctx": 200000,
+          "reasoning": true,
+          "order": 1,
+          "pinned": true,
+          "manual": true,
+          "note": "智谱官方定价页标注为免费档",
+          "capabilities": [
+            "text"
+          ],
+          "enabled": true,
+          "recovered_at": "2026-11-16 15:22:40"
+        },
+        {
+          "model": "glm-4-flash",
+          "vision": false,
+          "tools": true,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 2,
+          "pinned": true,
+          "manual": true,
+          "note": "智谱官方定价页标注为免费档",
+          "capabilities": [
+            "text"
+          ],
+          "enabled": true,
+          "recovered_at": "2026-11-16 15:22:38"
+        },
+        {
+          "model": "glm-4-flash-250414",
+          "vision": false,
+          "tools": true,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 3,
+          "pinned": true,
+          "manual": true,
+          "note": "智谱官方定价页标注为免费档",
+          "capabilities": [
+            "text"
+          ],
+          "enabled": true,
+          "recovered_at": "2026-11-16 15:22:37"
+        },
+        {
+          "model": "glm-4.6v-flash",
+          "vision": true,
+          "tools": true,
+          "ctx": 128000,
+          "reasoning": true,
+          "order": 4,
+          "pinned": true,
+          "manual": true,
+          "note": "智谱官方定价页标注为免费档",
+          "capabilities": [
+            "text",
+            "image"
+          ],
+          "enabled": true,
+          "recovered_at": "2026-11-16 15:53:13"
+        },
+        {
+          "model": "glm-4.1v-thinking-flash",
+          "vision": true,
+          "tools": true,
+          "ctx": 64000,
+          "reasoning": true,
+          "order": 5,
+          "pinned": true,
+          "manual": true,
+          "note": "智谱官方定价页标注为免费档",
+          "capabilities": [
+            "text",
+            "image"
+          ],
+          "enabled": true,
+          "recovered_at": "2026-11-16 15:22:38"
+        },
+        {
+          "model": "glm-4v-flash",
+          "vision": true,
+          "tools": false,
+          "ctx": 16000,
+          "reasoning": false,
+          "order": 6,
+          "pinned": true,
+          "manual": true,
+          "note": "智谱官方定价页标注为免费档",
+          "capabilities": [
+            "text",
+            "image"
+          ],
+          "enabled": true,
+          "recovered_at": "2026-11-16 15:22:38"
+        },
+        {
+          "model": "glm-5.3",
+          "vision": false,
+          "tools": true,
+          "ctx": 1000000,
+          "reasoning": true,
+          "order": 50,
+          "enabled": false,
+          "pinned": true,
+          "manual": true,
+          "no_auto_enable": true,
+          "disabled_reason": "PAID: 智谱官方该模型按量计费 (输入 ¥8.0/M, 输出 ¥28.0/M), 非免费档. 确认有免费额度后手动把 enabled 改成 true.",
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "glm-5.3-flash",
+          "vision": true,
+          "tools": true,
+          "ctx": 1000000,
+          "reasoning": true,
+          "order": 51,
+          "enabled": false,
+          "pinned": true,
+          "manual": true,
+          "no_auto_enable": true,
+          "disabled_reason": "PAID: 智谱官方该模型按量计费 (输入 ¥0.8/M, 输出 ¥2.8/M), 非免费档. 确认有免费额度后手动把 enabled 改成 true.",
+          "capabilities": [
+            "text",
+            "image"
+          ]
+        },
+        {
+          "model": "glm-5.3-flashx",
+          "vision": true,
+          "tools": true,
+          "ctx": 1000000,
+          "reasoning": true,
+          "order": 52,
+          "enabled": false,
+          "pinned": true,
+          "manual": true,
+          "no_auto_enable": true,
+          "disabled_reason": "PAID: 智谱官方该模型按量计费 (输入 ¥2.0/M, 输出 ¥7.0/M), 非免费档. 确认有免费额度后手动把 enabled 改成 true.",
+          "capabilities": [
+            "text",
+            "image"
+          ]
+        },
+        {
+          "model": "glm-5.2",
+          "vision": false,
+          "tools": true,
+          "ctx": 131072,
+          "reasoning": true,
+          "order": 53,
+          "enabled": false,
+          "pinned": true,
+          "manual": true,
+          "no_auto_enable": true,
+          "disabled_reason": "PAID: 智谱官方该模型按量计费 (输入 ¥8.0/M, 输出 ¥28.0/M), 非免费档. 确认有免费额度后手动把 enabled 改成 true.",
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "glm-5.1",
+          "vision": false,
+          "tools": true,
+          "ctx": 131072,
+          "reasoning": true,
+          "order": 54,
+          "enabled": false,
+          "pinned": true,
+          "manual": true,
+          "no_auto_enable": true,
+          "disabled_reason": "PAID: 智谱官方该模型按量计费 (输入 ¥6.0/M, 输出 ¥28.0/M), 非免费档. 确认有免费额度后手动把 enabled 改成 true.",
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "glm-5",
+          "vision": false,
+          "tools": true,
+          "ctx": 128000,
+          "reasoning": true,
+          "order": 55,
+          "enabled": false,
+          "pinned": true,
+          "manual": true,
+          "no_auto_enable": true,
+          "disabled_reason": "PAID: 智谱官方该模型按量计费 (输入 ¥8.0/M, 输出 ¥28.0/M), 非免费档. 确认有免费额度后手动把 enabled 改成 true.",
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "glm-5-turbo",
+          "vision": false,
+          "tools": true,
+          "ctx": 128000,
+          "reasoning": true,
+          "order": 56,
+          "enabled": false,
+          "pinned": true,
+          "manual": true,
+          "no_auto_enable": true,
+          "disabled_reason": "PAID: 智谱官方该模型按量计费 (输入 ¥8.0/M, 输出 ¥28.0/M), 非免费档. 确认有免费额度后手动把 enabled 改成 true.",
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "glm-4.7",
+          "vision": false,
+          "tools": true,
+          "ctx": 200000,
+          "reasoning": true,
+          "order": 57,
+          "enabled": false,
+          "pinned": true,
+          "manual": true,
+          "no_auto_enable": true,
+          "disabled_reason": "PAID: 智谱官方该模型按量计费 (输入 ¥2.0/M, 输出 ¥8.0/M), 非免费档. 确认有免费额度后手动把 enabled 改成 true.",
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "glm-4.6",
+          "vision": false,
+          "tools": true,
+          "ctx": 200000,
+          "reasoning": true,
+          "order": 58,
+          "enabled": false,
+          "pinned": true,
+          "manual": true,
+          "no_auto_enable": true,
+          "disabled_reason": "PAID: 智谱官方该模型按量计费 (输入 ¥2.0/M, 输出 ¥8.0/M), 非免费档. 确认有免费额度后手动把 enabled 改成 true.",
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "glm-4.5",
+          "vision": false,
+          "tools": true,
+          "ctx": 131072,
+          "reasoning": true,
+          "order": 59,
+          "enabled": false,
+          "pinned": true,
+          "manual": true,
+          "no_auto_enable": true,
+          "disabled_reason": "PAID: 智谱官方该模型按量计费 (输入 ¥1.0/M, 输出 ¥4.0/M), 非免费档. 确认有免费额度后手动把 enabled 改成 true.",
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "glm-4.5-air",
+          "vision": false,
+          "tools": true,
+          "ctx": 131072,
+          "reasoning": true,
+          "order": 60,
+          "enabled": false,
+          "pinned": true,
+          "manual": true,
+          "no_auto_enable": true,
+          "disabled_reason": "PAID: 智谱官方该模型按量计费 (输入 ¥0.8/M, 输出 ¥2.0/M), 非免费档. 确认有免费额度后手动把 enabled 改成 true.",
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "glm-5.3-flashx-legal",
+          "vision": false,
+          "tools": true,
+          "ctx": 131072,
+          "reasoning": false,
+          "order": 100,
+          "auto": true,
+          "capabilities": [
+            "text"
+          ],
+          "enabled": true,
+          "recovered_at": "2026-11-16 15:22:47"
+        }
+      ],
+      "accept_capabilities": [
+        "text"
+      ],
+      "auto_discover": {
+        "require_free": true,
+        "probe_before_add": false,
+        "fetch_deadline_sec": 30,
+        "timeout_sec": 10,
+        "max_members": 50
+      }
+    },
+    {
+      "name": "novai",
+      "_note": "NovAI (aiapi-pro.com) 免费档: 均为智谱换皮模型, 经 aiapi-pro.com 代理访问, 等于多一把 Key 做故障转移. 高峰期常 429「该模型当前访问量过大」(模型有效, 非失效), 网关按 rate_limited 冷却后切下一个上游. glm-4.6v-flash / glm-4.1v-thinking-flash 为视觉模型.",
+      "shared_daily_limit": 0,
+      "base_url": "https://aiapi-pro.com/v1",
+      "skip_siblings_on_ratelimit": true,
+      "credentials": [
+        {
+          "id": "main",
+          "value": "ref:novai#0",
+          "order": 0,
+          "fallback_to_next_model": true
+        }
+      ],
+      "members": [
+        {
+          "model": "glm-4.7-flash",
+          "vision": false,
+          "tools": true,
+          "ctx": 200000,
+          "reasoning": true,
+          "order": 1,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "glm-4.6v-flash",
+          "vision": true,
+          "tools": true,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 2,
+          "capabilities": [
+            "text",
+            "image"
+          ]
+        },
+        {
+          "model": "glm-4.1v-thinking-flash",
+          "vision": true,
+          "tools": true,
+          "ctx": 128000,
+          "reasoning": true,
+          "order": 3,
+          "capabilities": [
+            "text",
+            "image"
+          ]
+        },
+        {
+          "model": "glm-5",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 101,
+          "auto": true,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "glm-5.1",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 102,
+          "auto": true,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "glm-4.6v",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 103,
+          "auto": true,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "glm-5.2",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 104,
+          "auto": true,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "glm-5.3",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 105,
+          "auto": true,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "glm-5v-turbo",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 106,
+          "auto": true,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "minimax-text-01",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 107,
+          "auto": true,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "doubao-seed-2.0-pro",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 108,
+          "auto": true,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "doubao-seed-2.0-lite",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 109,
+          "auto": true,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "doubao-seed-2.0-code",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 110,
+          "auto": true,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "deepseek-v4-pro",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 111,
+          "auto": true,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "deepseek-v4-flash",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 112,
+          "auto": true,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "qwen-plus",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 113,
+          "auto": true,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "qwen3.8-max",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 114,
+          "auto": true,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "qwen3.7-max",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 115,
+          "auto": true,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "doubao-seedream-5.0-pro",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 100,
+          "auto": true,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "doubao-seedream-5.0",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 101,
+          "auto": true,
+          "capabilities": [
+            "text"
+          ]
+        }
+      ],
+      "accept_capabilities": [
+        "text"
+      ],
+      "auto_discover": {
+        "require_free": true,
+        "probe_before_add": false,
+        "fetch_deadline_sec": 30,
+        "timeout_sec": 10,
+        "max_members": 50
+      }
+    },
+    {
+      "name": "freetheai",
+      "_note": "FreeTheAi (freetheai.org) 免费档: 14 个免费聊天模型, OpenAI 兼容. 注意两个硬约束: (1) 免费档每天限 50 次请求; (2) 免费模型需每日在 freetheai.org/checkin 手动签到(否则免费路由不可用). 其中 fta/kai/nvidia/* 等与现有 kilo 组是同批免费模型的不同代理, 等于多路由; fta/ocz/glm-5.3-flash-free / deepseek-v4.1-flash-free / beam-free 等为独家免费模型.",
+      "shared_daily_limit": 0,
+      "base_url": "https://api.freetheai.org/v1",
+      "credentials": [
+        {
+          "id": "main",
+          "value": "ref:freetheai#0",
+          "order": 0,
+          "fallback_to_next_model": true
+        }
+      ],
+      "members": [
+        {
+          "model": "fta/kai/cohere/north-mini-code:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 256000,
+          "reasoning": false,
+          "order": 1,
+          "enabled": false,
+          "recovered_at": "2026-11-09 19:02:13",
+          "disabled_reason": "NOACCESS: Daily check-in required for free models. Visit https://freetheai.org/checkin to solve the captcha.",
+          "disabled_at": "2026-11-10 11:15:48",
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "fta/kai/dots-studio/dots-3-note-preview:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 512000,
+          "reasoning": false,
+          "order": 2,
+          "enabled": false,
+          "recovered_at": "2026-11-09 21:21:35",
+          "disabled_reason": "NOACCESS: Daily check-in required for free models. Visit https://freetheai.org/checkin to solve the captcha.",
+          "disabled_at": "2026-11-10 11:15:48",
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "fta/kai/kilo-auto/free",
+          "vision": false,
+          "tools": false,
+          "ctx": 256000,
+          "reasoning": false,
+          "order": 3,
+          "enabled": false,
+          "recovered_at": "2026-11-09 19:02:40",
+          "disabled_reason": "NOACCESS: Daily check-in required for free models. Visit https://freetheai.org/checkin to solve the captcha.",
+          "disabled_at": "2026-11-10 11:15:48",
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "fta/kai/liquid/lfm-2.5-2.6b:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 64000,
+          "reasoning": false,
+          "order": 4,
+          "enabled": false,
+          "recovered_at": "2026-11-03 11:19:30",
+          "disabled_reason": "GONE: model \"fta/kai/liquid/lfm-2.5-2.6b:free\" was not found. Use a model ID from https://api.freetheai.org/v1/models, for example fta/zai/glm-5.3",
+          "disabled_at": "2026-11-04 06:45:32",
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "fta/kai/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+          "vision": true,
+          "tools": false,
+          "ctx": 131072,
+          "reasoning": true,
+          "order": 5,
+          "enabled": false,
+          "recovered_at": "2026-11-09 19:02:16",
+          "disabled_reason": "NOACCESS: Daily check-in required for free models. Visit https://freetheai.org/checkin to solve the captcha.",
+          "disabled_at": "2026-11-10 11:15:48",
+          "capabilities": [
+            "text",
+            "image"
+          ]
+        },
+        {
+          "model": "fta/kai/nvidia/nemotron-3-ultra-550b-a55b:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 1000000,
+          "reasoning": true,
+          "order": 6,
+          "enabled": false,
+          "recovered_at": "2026-11-09 19:02:19",
+          "disabled_reason": "NOACCESS: Daily check-in required for free models. Visit https://freetheai.org/checkin to solve the captcha.",
+          "disabled_at": "2026-11-10 11:15:49",
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "fta/kai/nvidia/nemotron-3.5-lightning:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 1000000,
+          "reasoning": true,
+          "order": 7,
+          "enabled": false,
+          "recovered_at": "2026-11-09 19:02:21",
+          "disabled_reason": "NOACCESS: Daily check-in required for free models. Visit https://freetheai.org/checkin to solve the captcha.",
+          "disabled_at": "2026-11-10 11:15:49",
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "fta/kai/openrouter/free",
+          "vision": false,
+          "tools": false,
+          "ctx": 200000,
+          "reasoning": false,
+          "order": 8,
+          "enabled": false,
+          "recovered_at": "2026-11-09 20:49:15",
+          "disabled_reason": "NOACCESS: Daily check-in required for free models. Visit https://freetheai.org/checkin to solve the captcha.",
+          "disabled_at": "2026-11-10 11:15:50",
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "fta/ocz/beam-free",
+          "vision": false,
+          "tools": false,
+          "ctx": 200000,
+          "reasoning": false,
+          "order": 9,
+          "enabled": false,
+          "disabled_reason": "UPSTREAM 502: fta/ocz 路由当前返回 502 (上游暂不可用), 待恢复后改 enabled:true 启用",
+          "disabled_at": "2026-11-02 16:00:00",
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "fta/ocz/deepseek-v4.1-flash-free",
+          "vision": false,
+          "tools": false,
+          "ctx": 131072,
+          "reasoning": true,
+          "order": 10,
+          "enabled": false,
+          "disabled_reason": "UPSTREAM 502: fta/ocz 路由当前返回 502 (上游暂不可用), 待恢复后改 enabled:true 启用",
+          "disabled_at": "2026-11-02 16:00:00",
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "fta/ocz/glm-5.3-flash-free",
+          "vision": false,
+          "tools": false,
+          "ctx": 131072,
+          "reasoning": true,
+          "order": 11,
+          "enabled": false,
+          "disabled_reason": "UPSTREAM 502: fta/ocz 路由当前返回 502 (上游暂不可用), 待恢复后改 enabled:true 启用",
+          "disabled_at": "2026-11-02 16:00:00",
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "fta/ocz/mimo-v2.6-flash-free",
+          "vision": false,
+          "tools": false,
+          "ctx": 200000,
+          "reasoning": false,
+          "order": 12,
+          "enabled": false,
+          "disabled_reason": "UPSTREAM 502: fta/ocz 路由当前返回 502 (上游暂不可用), 待恢复后改 enabled:true 启用",
+          "disabled_at": "2026-11-02 16:00:00",
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "fta/ocz/nemotron-3.5-lightning-free",
+          "vision": false,
+          "tools": false,
+          "ctx": 1000000,
+          "reasoning": true,
+          "order": 13,
+          "enabled": false,
+          "disabled_reason": "UPSTREAM 502: fta/ocz 路由当前返回 502 (上游暂不可用), 待恢复后改 enabled:true 启用",
+          "disabled_at": "2026-11-02 16:00:00",
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "fta/ocz/nemotron-3.5-super-vl-free",
+          "vision": true,
+          "tools": false,
+          "ctx": 131072,
+          "reasoning": true,
+          "order": 14,
+          "enabled": false,
+          "disabled_reason": "UPSTREAM 502: fta/ocz 路由当前返回 502 (上游暂不可用), 待恢复后改 enabled:true 启用",
+          "disabled_at": "2026-11-02 16:00:00",
+          "capabilities": [
+            "text",
+            "image"
+          ]
+        }
+      ],
+      "enabled": false,
+      "accept_capabilities": [
+        "text"
+      ],
+      "auto_discover": {
+        "require_free": true,
+        "probe_before_add": false,
+        "fetch_deadline_sec": 30,
+        "timeout_sec": 10,
+        "max_members": 50
+      }
+    },
+    {
+      "name": "unorouter",
+      "_note": "UnoRouter 免费 LLM 池 (OpenAI 兼容). 175 个免费 :free 模型池化, 每模型每账户 1 次/分钟 (实测). 网关按 model 级冷却做轮换: 用过的模型冷却 60s, 下次请求自动换下一个可用模型. managed:false => 健康巡检/自动同步不探测这些模型 (否则会白白烧掉每模型 1/min 额度).",
+      "managed": true,
+      "shared_daily_limit": 0,
+      "skip_siblings_on_ratelimit": true,
+      "base_url": "https://api.unorouter.com/v1",
+      "api_key_env": "UNOROUTER_API_KEY",
+      "credentials": [
+        {
+          "id": "main",
+          "value": "ref:unorouter#0",
+          "order": 0,
+          "fallback_to_next_model": true
+        }
+      ],
+      "post_success_cooldown_sec": 60,
+      "members": [
+        {
+          "model": "cohere-command-a:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 256000,
+          "reasoning": 0,
+          "order": 1000,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "agnes-2.5-flash:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 512000,
+          "reasoning": 0,
+          "order": 1001,
+          "capabilities": [
+            "text"
+          ],
+          "enabled": false,
+          "disabled_reason": "NOACCESS: 使用 agnes-2.5-flash:free 需要您对以下提供方的同意：kis。请在 https://unorouter.com/consents 一次性同意所有缺少的提供方，它适用于这些提供方提供的所有模型。此密钥属于账户 myh0420 (ID 117115)，请登录该账户",
+          "disabled_at": "2026-11-30 03:07:59"
+        },
+        {
+          "model": "qwen2.5-vl-72b-instruct:free",
+          "vision": 1,
+          "tools": 0,
+          "ctx": 32000,
+          "reasoning": 0,
+          "order": 1002,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "intern-s2-preview-397b:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 262144,
+          "reasoning": 0,
+          "order": 1003,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "mercury-2:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 128000,
+          "reasoning": 0,
+          "order": 1004,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "codestral-latest:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 256000,
+          "reasoning": 0,
+          "order": 1005,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "villanova-2b-2512-preview-apnea-ft:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 32768,
+          "reasoning": 0,
+          "order": 1006,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "glm-4.5-flash:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 131100,
+          "reasoning": 0,
+          "order": 1007,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "minimax-m2:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 204800,
+          "reasoning": 0,
+          "order": 1008,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "glm-5.3-flash-think-search:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 1000000,
+          "reasoning": 0,
+          "order": 1009,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "orca-router:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 200000,
+          "reasoning": 0,
+          "order": 1010,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "ising-calibration-1.5-31b:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 262144,
+          "reasoning": 0,
+          "order": 1011,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "glm-4.6v-flash:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 128000,
+          "reasoning": 0,
+          "order": 1012,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "deepseek-v4-flash:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 1000000,
+          "reasoning": 0,
+          "order": 1013,
+          "enabled": false,
+          "disabled_reason": "NOACCESS: 使用 deepseek-v4-flash:free 需要您对以下提供方的同意：inf、ai、apiyi、bbw、bianx等另外 5 个。请在 https://unorouter.com/consents?model=deepseek-v4-flash%3Afree 给出一次同意",
+          "disabled_at": "2026-11-11 23:04:47",
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "qwen3-8-omni-flash:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 1000000,
+          "reasoning": 0,
+          "order": 1014,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "intern-s2:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 262144,
+          "reasoning": 0,
+          "order": 1015,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "bge-base-en-v1.5:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 512,
+          "reasoning": 0,
+          "order": 1016,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "intern-s1:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 65536,
+          "reasoning": 0,
+          "order": 1017,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "nemotron-sea-lion-v4.8-120b-a12b:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 0,
+          "reasoning": 0,
+          "order": 1018,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "granite-4.0-micro:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 131000,
+          "reasoning": 0,
+          "order": 1019,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "pllum-12b-instruct:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 131072,
+          "reasoning": 0,
+          "order": 1020,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "gemma-4-31b-it:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 262100,
+          "reasoning": 0,
+          "order": 1021,
+          "enabled": false,
+          "disabled_reason": "NOACCESS: 使用 gemma-4-31b-it:free 需要您对以下提供方的同意：inf。请在 https://unorouter.com/consents?model=gemma-4-31b-it%3Afree 给出一次同意，它适用于这些提供方提供的所有模型。 (request id: ",
+          "disabled_at": "2026-11-11 23:05:06",
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "gemma-4-26b:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 262144,
+          "reasoning": 0,
+          "order": 1022,
+          "enabled": false,
+          "disabled_reason": "NOACCESS: 使用 gemma-4-26b:free 需要您对以下提供方的同意：kio（印度尼西亚）。请在 https://unorouter.com/consents?model=gemma-4-26b%3Afree 给出一次同意，它适用于这些提供方提供的所有模型。 (request id:",
+          "disabled_at": "2026-11-12 10:21:35",
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "typhoon-v2.5-30b-a3b-instruct:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 131072,
+          "reasoning": 0,
+          "order": 1023,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "minimax-m3:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 1000000,
+          "reasoning": 0,
+          "order": 1024,
+          "enabled": false,
+          "disabled_reason": "NOACCESS: 使用 minimax-m3:free 需要您对以下提供方的同意：inf。请在 https://unorouter.com/consents?model=minimax-m3%3Afree 给出一次同意，它适用于这些提供方提供的所有模型。 (request id: 20261111",
+          "disabled_at": "2026-11-11 23:05:13",
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "qwen3-coder-plus:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 1000000,
+          "reasoning": 0,
+          "order": 1025,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "gemini-3.6-flash:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 1000000,
+          "reasoning": 0,
+          "order": 1026,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "mistral-7b-instruct:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 24576,
+          "reasoning": 0,
+          "order": 1027,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "deepseek-r1-distill-qwen-32b:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 80000,
+          "reasoning": 0,
+          "order": 1028,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "voyage-4-lite:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 32000,
+          "reasoning": 0,
+          "order": 1029,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "nemotron-3-nano-omni-30b-a3b-reasoning:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 262144,
+          "reasoning": 0,
+          "order": 1030,
+          "enabled": false,
+          "disabled_reason": "NOACCESS: 使用 nemotron-3-nano-omni-30b-a3b-reasoning:free 需要您对以下提供方的同意：bm。请在 https://unorouter.com/consents?model=nemotron-3-nano-omni-30b-a3b-reasonin",
+          "disabled_at": "2026-11-11 23:05:32",
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "voyage-code-4:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 32000,
+          "reasoning": 0,
+          "order": 1031,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "nemotron-3.5-bolt-e4b:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 0,
+          "reasoning": 0,
+          "order": 1032,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "qwen3.5-397b-a17b:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 262100,
+          "reasoning": 0,
+          "order": 1033,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "riva-translate-4b-instruct-v2:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 8192,
+          "reasoning": 0,
+          "order": 1034,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "intern-s1-pro:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 262144,
+          "reasoning": 0,
+          "order": 1035,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "qwen3.5-27b-derestricted:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 262100,
+          "reasoning": 0,
+          "order": 1036,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "voyage-multilingual-2:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 32000,
+          "reasoning": 0,
+          "order": 1037,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "qwen2.5-vl-7b-instruct-awq:free",
+          "vision": 1,
+          "tools": 0,
+          "ctx": 32768,
+          "reasoning": 0,
+          "order": 1038,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "intern-s1-mini:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 65536,
+          "reasoning": 0,
+          "order": 1039,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "nemotron-3-super-120b-a12b:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 262144,
+          "reasoning": 0,
+          "order": 1040,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "qwen3.8-27b:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 65536,
+          "reasoning": 0,
+          "order": 1041,
+          "enabled": false,
+          "disabled_reason": "NOACCESS: 使用 qwen3.8-27b:free 需要您对以下提供方的同意：daoxe。请在 https://unorouter.com/consents?model=qwen3.8-27b%3Afree 给出一次同意，它适用于这些提供方提供的所有模型。 (request id: 2026",
+          "disabled_at": "2026-11-12 10:22:08",
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "voyage-code-2:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 16000,
+          "reasoning": 0,
+          "order": 1042,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "mistral-nemo:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 131072,
+          "reasoning": 0,
+          "order": 1043,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "gpt-oss-safeguard-20b:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 131072,
+          "reasoning": 0,
+          "order": 1044,
+          "capabilities": [
+            "text"
+          ],
+          "enabled": false,
+          "disabled_reason": "非对话模型（判分/审核），已停用：会 200 返回不相关内容"
+        },
+        {
+          "model": "mn-violet-lotus-12b:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 131072,
+          "reasoning": 0,
+          "order": 1045,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "bge-small-en-v1.5:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 512,
+          "reasoning": 0,
+          "order": 1046,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "minimax-m2.5:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 204800,
+          "reasoning": 0,
+          "order": 1047,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "qwen-sea-lion-v4.5-27b-it:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 262144,
+          "reasoning": 0,
+          "order": 1048,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "step-5-preview:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 1000000,
+          "reasoning": 0,
+          "order": 1049,
+          "capabilities": [
+            "text"
+          ],
+          "enabled": false,
+          "disabled_reason": "NOACCESS: 使用 step-5-preview:free 需要您对以下提供方的同意：stp。请在 https://unorouter.com/consents 一次性同意所有缺少的提供方，它适用于这些提供方提供的所有模型。 (request id: 202611271708047389735",
+          "disabled_at": "2026-11-28 01:08:04"
+        },
+        {
+          "model": "deepseek-v4.1-flash:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 1000000,
+          "reasoning": 0,
+          "order": 1050,
+          "enabled": false,
+          "disabled_reason": "NOACCESS: 使用 deepseek-v4.1-flash:free 需要您对以下提供方的同意：bt（美国）、ai、aigcb、celes、xai。请在 https://unorouter.com/consents?model=deepseek-v4.1-flash%3Afree 给出一次同意",
+          "disabled_at": "2026-11-11 23:06:31",
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "bge-multilingual-gemma2:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 8192,
+          "reasoning": 0,
+          "order": 1051,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "nemotron-3-ultra-550b-a55b:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 1000000,
+          "reasoning": 0,
+          "order": 1052,
+          "enabled": false,
+          "disabled_reason": "NOACCESS: 使用 nemotron-3-ultra-550b-a55b:free 需要您对以下提供方的同意：bm。请在 https://unorouter.com/consents?model=nemotron-3-ultra-550b-a55b%3Afree 给出一次同意，它适用于这些提供",
+          "disabled_at": "2026-11-11 23:50:08",
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "sensenova-6.8-flash-lite:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 262100,
+          "reasoning": 0,
+          "order": 1053,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "deepseek-r1-distill-llama-70b:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 131072,
+          "reasoning": 0,
+          "order": 1054,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "allam-2-7b:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 4096,
+          "reasoning": 0,
+          "order": 1055,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "dots-3-note-preview:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 512000,
+          "reasoning": 0,
+          "order": 1056,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "mistral-small:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 262100,
+          "reasoning": 0,
+          "order": 1057,
+          "capabilities": [
+            "text"
+          ],
+          "enabled": false,
+          "disabled_reason": "NOACCESS: 使用 mistral-small:free 需要您对以下提供方的同意：ddg。请在 https://unorouter.com/consents 一次性同意所有缺少的提供方，它适用于这些提供方提供的所有模型。 (request id: 2026112700501298529738",
+          "disabled_at": "2026-11-27 08:50:13"
+        },
+        {
+          "model": "mistral-small-4-119b-2603:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 262144,
+          "reasoning": 0,
+          "order": 1058,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "llama-3.2-11b-vision:free",
+          "vision": 1,
+          "tools": 0,
+          "ctx": 131072,
+          "reasoning": 0,
+          "order": 1059,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "qwen3.6-35b-a3b:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 262100,
+          "reasoning": 0,
+          "order": 1060,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "qwen3:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 24576,
+          "reasoning": 0,
+          "order": 1061,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "llama-4-scout:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 131072,
+          "reasoning": 0,
+          "order": 1062,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "voyage-finance-2:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 32000,
+          "reasoning": 0,
+          "order": 1063,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "bge-large-en-v1.5:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 512,
+          "reasoning": 0,
+          "order": 1064,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "bielik-11b-v3.0-instruct:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 32768,
+          "reasoning": 0,
+          "order": 1065,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "k2-horizon:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 524288,
+          "reasoning": 0,
+          "order": 1066,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "xing4.0-29b-a4b:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 262144,
+          "reasoning": 0,
+          "order": 1067,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "qwen3.5-4b:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 262144,
+          "reasoning": 0,
+          "order": 1068,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "aura-1:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 0,
+          "reasoning": 0,
+          "order": 1069,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "gemma-4-26b-a4b-it-luminous:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 262100,
+          "reasoning": 0,
+          "order": 1070,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "qwen3.5-9b:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 262144,
+          "reasoning": 0,
+          "order": 1071,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "voyage-law-2:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 16000,
+          "reasoning": 0,
+          "order": 1072,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "lfm-2.5-2.6b:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 128000,
+          "reasoning": 0,
+          "order": 1073,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "beam:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 1048576,
+          "reasoning": 0,
+          "order": 1074,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "nemotron-3.5-super-vl:free",
+          "vision": 1,
+          "tools": 0,
+          "ctx": 1048576,
+          "reasoning": 0,
+          "order": 1075,
+          "capabilities": [
+            "text"
+          ],
+          "enabled": false,
+          "disabled_reason": "NOACCESS: 使用 nemotron-3.5-super-vl:free 需要您对以下提供方的同意：kis。请在 https://unorouter.com/consents 一次性同意所有缺少的提供方，它适用于这些提供方提供的所有模型。此密钥属于账户 myh0420 (ID 117115)，",
+          "disabled_at": "2026-11-30 09:20:21"
+        },
+        {
+          "model": "swe-1-6-slow:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 6400,
+          "reasoning": 0,
+          "order": 1076,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "glm-4:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 24576,
+          "reasoning": 0,
+          "order": 1077,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "gemini-3.5-flash-lite:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 1000000,
+          "reasoning": 0,
+          "order": 1078,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "mistral-small-3.2:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 128000,
+          "reasoning": 0,
+          "order": 1079,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "glm-5.3-flash-thinking:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 1000000,
+          "reasoning": 0,
+          "order": 1080,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "qwen-sea-lion-v4-32b-it:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 32768,
+          "reasoning": 0,
+          "order": 1081,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "glm-5.3-flash:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 1000000,
+          "reasoning": 0,
+          "order": 1082,
+          "enabled": false,
+          "disabled_reason": "NOACCESS: 使用 glm-5.3-flash:free 需要您对以下提供方的同意：bt（美国）。请在 https://unorouter.com/consents?model=glm-5.3-flash%3Afree 给出一次同意，它适用于这些提供方提供的所有模型。 (request id:",
+          "disabled_at": "2026-11-13 01:31:22",
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "agnes-3.0-flash:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 1000000,
+          "reasoning": 0,
+          "order": 1083,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "muse-glimmer-30b:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 131072,
+          "reasoning": 0,
+          "order": 1084,
+          "enabled": false,
+          "disabled_reason": "NOACCESS: 使用 muse-glimmer-30b:free 需要您对以下提供方的同意：bm。请在 https://unorouter.com/consents?model=muse-glimmer-30b%3Afree 给出一次同意，它适用于这些提供方提供的所有模型。 (request i",
+          "disabled_at": "2026-11-13 07:27:38",
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "north-mini-code:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 262144,
+          "reasoning": 0,
+          "order": 1085,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "minicpm5-2b:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 131072,
+          "reasoning": 0,
+          "order": 1086,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "agnes-3-0-flash:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 1000000,
+          "reasoning": 0,
+          "order": 1087,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "diffusiongemma-26b-a4b-it:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 262144,
+          "reasoning": 0,
+          "order": 1088,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "glm-4.7-flash:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 128000,
+          "reasoning": 0,
+          "order": 1089,
+          "enabled": false,
+          "disabled_reason": "NOACCESS: 使用 glm-4.7-flash:free 需要您对以下提供方的同意：kio（印度尼西亚）。请在 https://unorouter.com/consents?model=glm-4.7-flash%3Afree 给出一次同意，它适用于这些提供方提供的所有模型。 (request",
+          "disabled_at": "2026-11-12 10:23:38",
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "voyage-4:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 32000,
+          "reasoning": 0,
+          "order": 1090,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "gemma-4-26b-a4b-it-moonlight:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 262100,
+          "reasoning": 0,
+          "order": 1091,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "manta-mini-1.0:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 8192,
+          "reasoning": 0,
+          "order": 1092,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "minimax-m2.7:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 204800,
+          "reasoning": 0,
+          "order": 1093,
+          "enabled": false,
+          "disabled_reason": "NOACCESS: 使用 minimax-m2.7:free 需要您对以下提供方的同意：gkr、kapi（中国）。请在 https://unorouter.com/consents?model=minimax-m2.7%3Afree 给出一次同意，它适用于这些提供方提供的所有模型。 (request",
+          "disabled_at": "2026-11-11 23:08:30",
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "sapphira-l3.3-70b-0.1:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 131072,
+          "reasoning": 0,
+          "order": 1094,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "llama-3.1-8b:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 128000,
+          "reasoning": 0,
+          "order": 1095,
+          "enabled": false,
+          "disabled_reason": "NOACCESS: 使用 llama-3.1-8b:free 需要您对以下提供方的同意：kio（印度尼西亚）。请在 https://unorouter.com/consents?model=llama-3.1-8b%3Afree 给出一次同意，它适用于这些提供方提供的所有模型。 (request i",
+          "disabled_at": "2026-11-11 23:08:31",
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "mistral-large-3-675b-instruct-2512:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 262100,
+          "reasoning": 0,
+          "order": 1096,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "mercury-2.5:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 260000,
+          "reasoning": 0,
+          "order": 1097,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "qwq-32b:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 24000,
+          "reasoning": 0,
+          "order": 1098,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "gemma-4-12b:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 16384,
+          "reasoning": 0,
+          "order": 1099,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "gpt-4o:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 128000,
+          "reasoning": 0,
+          "order": 1100,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "grok-beta:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 24576,
+          "reasoning": 0,
+          "order": 1101,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "intern-s2-preview-35b:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 262144,
+          "reasoning": 0,
+          "order": 1102,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "mimo-v2.6-flash:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 1000000,
+          "reasoning": 0,
+          "order": 1103,
+          "capabilities": [
+            "text"
+          ],
+          "enabled": false,
+          "disabled_reason": "NOACCESS: 使用 mimo-v2.6-flash:free 需要您对以下提供方的同意：axf（瑞典）。请在 https://unorouter.com/consents?model=mimo-v2.6-flash%3Afree 给出一次同意，它适用于这些提供方提供的所有模型。 (reques",
+          "disabled_at": "2026-11-21 17:22:57"
+        },
+        {
+          "model": "qwen2.5-coder-32b:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 32768,
+          "reasoning": 0,
+          "order": 1104,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "gpt-oss-20b:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 128000,
+          "reasoning": 0,
+          "order": 1105,
+          "enabled": false,
+          "disabled_reason": "NOACCESS: 使用 gpt-oss-20b:free 需要您对以下提供方的同意：daoxe。请在 https://unorouter.com/consents?model=gpt-oss-20b%3Afree 给出一次同意，它适用于这些提供方提供的所有模型。 (request id: 2026",
+          "disabled_at": "2026-11-11 23:09:00",
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "qwen3.6-27b:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 262100,
+          "reasoning": 0,
+          "order": 1106,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "intern-s2-preview:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 262144,
+          "reasoning": 0,
+          "order": 1107,
+          "capabilities": [
+            "text"
+          ],
+          "enabled": false,
+          "disabled_reason": "GONE: Model \"intern-s2-preview:free\" is not offered here. Check the model name for typos, or switch to a model from our supported list. (request i",
+          "disabled_at": "2026-11-27 08:51:46"
+        },
+        {
+          "model": "gemma-4-26b-a4b-it-chimerax:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 262100,
+          "reasoning": 0,
+          "order": 1108,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "nemotron-3.5-lightning-30b-a3b:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 262144,
+          "reasoning": 0,
+          "order": 1109,
+          "enabled": false,
+          "disabled_reason": "NOACCESS: 使用 nemotron-3.5-lightning-30b-a3b:free 需要您对以下提供方的同意：bzl（中国台湾）、bm。请在 https://unorouter.com/consents?model=nemotron-3.5-lightning-30b-a3b%3Afr",
+          "disabled_at": "2026-11-11 23:09:11",
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "voyage-4-large:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 32000,
+          "reasoning": 0,
+          "order": 1110,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "glm-5.3-flash-search:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 1000000,
+          "reasoning": 0,
+          "order": 1111,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "gemma-4-26b-a4b-it-darksoul:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 262100,
+          "reasoning": 0,
+          "order": 1112,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "laguna-xs-2.1:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 262144,
+          "reasoning": 0,
+          "order": 1113,
+          "capabilities": [
+            "text"
+          ],
+          "enabled": false,
+          "disabled_reason": "NOACCESS: 使用 laguna-xs-2.1:free 需要您对以下提供方的同意：kis。请在 https://unorouter.com/consents 一次性同意所有缺少的提供方，它适用于这些提供方提供的所有模型。此密钥属于账户 myh0420 (ID 117115)，请登录该账户后再",
+          "disabled_at": "2026-11-30 03:11:07"
+        },
+        {
+          "model": "minimax-m3.1-flash:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 1000000,
+          "reasoning": 0,
+          "order": 1114,
+          "enabled": false,
+          "disabled_reason": "NOACCESS: 使用 minimax-m3.1-flash:free 需要您对以下提供方的同意：ya、hohai、kapi（中国）。请在 https://unorouter.com/consents?model=minimax-m3.1-flash%3Afree 给出一次同意，它适用于这些提供方",
+          "disabled_at": "2026-11-11 23:09:49",
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "gpt-oss-120b:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 131072,
+          "reasoning": 0,
+          "order": 1115,
+          "enabled": false,
+          "disabled_reason": "NOACCESS: 使用 gpt-oss-120b:free 需要您对以下提供方的同意：daoxe。请在 https://unorouter.com/consents?model=gpt-oss-120b%3Afree 给出一次同意，它适用于这些提供方提供的所有模型。 (request id: 20",
+          "disabled_at": "2026-11-12 10:24:18",
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "gemma-4-26b-a4b-it-meromero:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 262100,
+          "reasoning": 0,
+          "order": 1116,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "gpt-6-luna:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 1100000,
+          "reasoning": 0,
+          "order": 1117,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "llama-3.3-70b:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 128000,
+          "reasoning": 0,
+          "order": 1118,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "claude-haiku-4-5-20251001:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 100,
+          "auto": true,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "flint-v1.0:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 101,
+          "auto": true,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "gemini-3.1-flash-lite:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 102,
+          "auto": true,
+          "enabled": false,
+          "disabled_reason": "NOACCESS: 使用 gemini-3.1-flash-lite:free 需要您对以下提供方的同意：ya、miles、aws、lings。请在 https://unorouter.com/consents?model=gemini-3.1-flash-lite%3Afree 给出一次同意，它适",
+          "disabled_at": "2026-11-12 16:17:26",
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "gemini-flash-lite-latest:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 103,
+          "auto": true,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "gemini-robotics-er-2-preview:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 104,
+          "auto": true,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "glm-4.1v-thinking-flash:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 105,
+          "auto": true,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "glm-5.2:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 106,
+          "auto": true,
+          "enabled": false,
+          "disabled_reason": "NOACCESS: 使用 glm-5.2:free 需要您对以下提供方的同意：codep。请在 https://unorouter.com/consents?model=glm-5.2%3Afree 给出一次同意，它适用于这些提供方提供的所有模型。 (request id: 202611120224",
+          "disabled_at": "2026-11-12 10:24:34",
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "icbinp-i-cant-believe-its-not-photography:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 107,
+          "auto": true,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "l3.3-ms-nevoria-70b:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 108,
+          "auto": true,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "llama-3.2-1b:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 109,
+          "auto": true,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "llama-3.2-3b:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 110,
+          "auto": true,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "phonellm-mini-alpha-2:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 111,
+          "auto": true,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "qwen3-30b-a3b:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 112,
+          "auto": true,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "solar-mini4:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 113,
+          "auto": true,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "solar-pro4:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 114,
+          "auto": true,
+          "capabilities": [
+            "text"
+          ],
+          "enabled": false,
+          "disabled_reason": "NOACCESS: 使用 solar-pro4:free 需要您对以下提供方的同意：up（韩国）。请在 https://unorouter.com/consents 一次性同意所有缺少的提供方，它适用于这些提供方提供的所有模型。 (request id: 2026112713064601131653",
+          "disabled_at": "2026-11-27 21:06:46"
+        },
+        {
+          "model": "gemini-2.5-flash:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 100,
+          "auto": true,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "gemini-2.5-flash-lite:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 100,
+          "auto": true,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "deepseek-v4.1-flash-1017:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 100,
+          "auto": true,
+          "capabilities": [
+            "text"
+          ],
+          "enabled": false,
+          "disabled_reason": "NOACCESS: 使用 deepseek-v4.1-flash-1017:free 需要您对以下提供方的同意：coa。请在 https://unorouter.com/consents?model=deepseek-v4.1-flash-1017%3Afree 给出一次同意，它适用于这些提供方提供",
+          "disabled_at": "2026-11-16 01:45:22"
+        },
+        {
+          "model": "glyph-cluster:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 101,
+          "auto": true,
+          "enabled": false,
+          "disabled_reason": "NOACCESS: 使用 glyph-cluster:free 需要您对以下提供方的同意：bzl（中国台湾）。请在 https://unorouter.com/consents?model=glyph-cluster%3Afree 给出一次同意，它适用于这些提供方提供的所有模型。 (request ",
+          "disabled_at": "2026-11-12 10:24:56",
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "l3-70b-euryale-v2.1:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 102,
+          "auto": true,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "l3-8b-stheno-v3.2:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 103,
+          "auto": true,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "manta-flash-1.0:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 104,
+          "auto": true,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "gemini-3-flash:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 100,
+          "auto": true,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "gemini-3.7-flash:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 101,
+          "auto": true,
+          "enabled": false,
+          "disabled_reason": "NOACCESS: 使用 gemini-3.7-flash:free 需要您对以下提供方的同意：codep、xbene。请在 https://unorouter.com/consents?model=gemini-3.7-flash%3Afree 给出一次同意，它适用于这些提供方提供的所有模型。 (",
+          "disabled_at": "2026-11-12 22:26:33",
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "gemma-sea-lion-v4-27b:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 100,
+          "auto": true,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "ling-3.1-flash:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 101,
+          "auto": true,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "claude-haiku-5-5:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 100,
+          "auto": true,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "agents-a1:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 100,
+          "auto": true,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "glm-4.6:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 101,
+          "auto": true,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "orca-fusion-mini:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 102,
+          "auto": true,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "qwen3.7-flash:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 100,
+          "auto": true,
+          "enabled": false,
+          "disabled_reason": "NOACCESS: 使用 qwen3.7-flash:free 需要您对以下提供方的同意：bzl（中国台湾）。请在 https://unorouter.com/consents?model=qwen3.7-flash%3Afree 给出一次同意，它适用于这些提供方提供的所有模型。 (request ",
+          "disabled_at": "2026-11-13 11:08:41",
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "ernie-5.5-flash-preview:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 100,
+          "auto": true,
+          "enabled": false,
+          "disabled_reason": "GONE: Model \"ernie-5.5-flash-preview:free\" is not offered here. Check the model name for typos, or switch to a model from our supported list. (req",
+          "disabled_at": "2026-11-14 09:21:33",
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "lfm-3-1.7b:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 101,
+          "auto": true,
+          "enabled": false,
+          "disabled_reason": "NOACCESS: 使用 lfm3-1.7b:free 需要您对以下提供方的同意：liq（美国）。请在 https://unorouter.com/consents?model=lfm3-1.7b%3Afree 给出一次同意，它适用于这些提供方提供的所有模型。 (request id: 202611",
+          "disabled_at": "2026-11-14 09:21:35",
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "coding-glm-5.3-flash-free:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 100,
+          "auto": true,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "deepseek-v4-flash-0731:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 101,
+          "auto": true,
+          "enabled": false,
+          "disabled_reason": "NOACCESS: 使用 deepseek-v4-flash-0731:free 需要您对以下提供方的同意：bzl（中国台湾）、gkr、bbw。请在 https://unorouter.com/consents?model=deepseek-v4-flash-0731%3Afree 给出一次同意，它",
+          "disabled_at": "2026-11-14 09:21:37",
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "hy3:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 102,
+          "auto": true,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "k2.6-code-preview:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 103,
+          "auto": true,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "ling-3.2-flash:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 104,
+          "auto": true,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "nemotron-3-nano-omni-30b-a3b-reasoning-free:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 105,
+          "auto": true,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "nemotron-3-ultra-550b-a55b-free:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 106,
+          "auto": true,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "sensenova-6.8-flash:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 107,
+          "auto": true,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "gemini-flash-latest:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "capabilities": [
+            "text"
+          ],
+          "order": 100,
+          "auto": true
+        },
+        {
+          "model": "orca-fusion-flash:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "capabilities": [
+            "text"
+          ],
+          "order": 100,
+          "auto": true
+        },
+        {
+          "model": "gemini-3.8-flash:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "capabilities": [
+            "text"
+          ],
+          "order": 100,
+          "auto": true,
+          "enabled": false,
+          "disabled_reason": "NOACCESS: 使用 gemini-3.8-flash:free 需要您对以下提供方的同意：aethe、ciyua、coa、gz（中国）、hohai等另外 3 个。请在 https://unorouter.com/consents?model=gemini-3.8-flash%3Afree 给出",
+          "disabled_at": "2026-11-16 15:29:15"
+        },
+        {
+          "model": "deepseek-v4.1-flash-uncensored-fp8:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "capabilities": [
+            "text"
+          ],
+          "order": 100,
+          "auto": true,
+          "enabled": false,
+          "disabled_reason": "GONE: Model \"deepseek-v4.1-flash-uncensored-fp8:free\" is not offered here. Check the model name for typos, or switch to a model from our supported",
+          "disabled_at": "2026-11-26 08:25:30"
+        },
+        {
+          "model": "k-exaone-2.5:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "capabilities": [
+            "text"
+          ],
+          "order": 101,
+          "auto": true
+        },
+        {
+          "model": "qwen3.5-flash:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "capabilities": [
+            "text"
+          ],
+          "order": 102,
+          "auto": true,
+          "enabled": false,
+          "disabled_reason": "NOACCESS: 使用 qwen3.5-flash:free 需要您对以下提供方的同意：odi。请在 https://unorouter.com/consents?model=qwen3.5-flash%3Afree 给出一次同意，它适用于这些提供方提供的所有模型。 (request id: 20",
+          "disabled_at": "2026-11-22 12:10:13"
+        },
+        {
+          "model": "qwen3.5-plus:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "capabilities": [
+            "text"
+          ],
+          "order": 103,
+          "auto": true,
+          "enabled": false,
+          "disabled_reason": "NOACCESS: 使用 qwen3.5-plus:free 需要您对以下提供方的同意：odi。请在 https://unorouter.com/consents?model=qwen3.5-plus%3Afree 给出一次同意，它适用于这些提供方提供的所有模型。 (request id: 2026",
+          "disabled_at": "2026-11-20 16:40:51"
+        },
+        {
+          "model": "glm-5.3:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "capabilities": [
+            "text"
+          ],
+          "order": 100,
+          "auto": true,
+          "enabled": false,
+          "disabled_reason": "NOACCESS: 使用 glm-5.3:free 需要您对以下提供方的同意：num。请在 https://unorouter.com/consents?model=glm-5.3%3Afree 给出一次同意，它适用于这些提供方提供的所有模型。 (request id: 20261118031530",
+          "disabled_at": "2026-11-18 11:15:30"
+        },
+        {
+          "model": "kimi-k3.1-pro:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "capabilities": [
+            "text"
+          ],
+          "order": 100,
+          "auto": true
+        },
+        {
+          "model": "lyria-3-pro-preview:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "capabilities": [
+            "text"
+          ],
+          "order": 101,
+          "auto": true
+        },
+        {
+          "model": "glm-5.3-flash-uncensored-fp8:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "capabilities": [
+            "text"
+          ],
+          "order": 100,
+          "auto": true,
+          "enabled": false,
+          "disabled_reason": "GONE: Model \"glm-5.3-flash-uncensored-fp8:free\" is not offered here. Check the model name for typos, or switch to a model from our supported list.",
+          "disabled_at": "2026-11-26 08:25:37"
+        },
+        {
+          "model": "mistral-medium:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "capabilities": [
+            "text"
+          ],
+          "order": 100,
+          "auto": true
+        },
+        {
+          "model": "beam-1-0:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "capabilities": [
+            "text"
+          ],
+          "order": 100,
+          "auto": true
+        },
+        {
+          "model": "qwen3.8-flash-next:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "capabilities": [
+            "text"
+          ],
+          "order": 100,
+          "auto": true,
+          "enabled": false,
+          "disabled_reason": "NOACCESS: 使用 qwen3.8-flash-next:free 需要您对以下提供方的同意：axf（瑞典）。请在 https://unorouter.com/consents?model=qwen3.8-flash-next%3Afree 给出一次同意，它适用于这些提供方提供的所有模型。 (",
+          "disabled_at": "2026-11-21 05:03:20"
+        },
+        {
+          "model": "muse-spark-1.1:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "capabilities": [
+            "text"
+          ],
+          "order": 100,
+          "auto": true
+        },
+        {
+          "model": "deepseek-flash:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "capabilities": [
+            "text"
+          ],
+          "order": 100,
+          "auto": true
+        },
+        {
+          "model": "claude-sonnet-4.6:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "capabilities": [
+            "text"
+          ],
+          "order": 100,
+          "auto": true
+        },
+        {
+          "model": "deepseek-v3.2:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "capabilities": [
+            "text"
+          ],
+          "order": 101,
+          "auto": true
+        },
+        {
+          "model": "glm-5.4:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "capabilities": [
+            "text"
+          ],
+          "order": 102,
+          "auto": true
+        },
+        {
+          "model": "gpt-5.6-luna:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "capabilities": [
+            "text"
+          ],
+          "order": 103,
+          "auto": true,
+          "enabled": false,
+          "disabled_reason": "NOACCESS: 使用 gpt-5.6-luna:free 需要您对以下提供方的同意：acc、ciyua、ddp、fus、hlx等另外 5 个。请在 https://unorouter.com/consents 一次性同意所有缺少的提供方，它适用于这些提供方提供的所有模型。 (request id",
+          "disabled_at": "2026-11-27 08:53:50"
+        },
+        {
+          "model": "hy4flash:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "capabilities": [
+            "text"
+          ],
+          "order": 104,
+          "auto": true,
+          "enabled": false,
+          "disabled_reason": "NOACCESS: 使用 hy4flash:free 需要您对以下提供方的同意：wkb。请在 https://unorouter.com/consents 一次性同意所有缺少的提供方，它适用于这些提供方提供的所有模型。 (request id: 202611271308100957302568268",
+          "disabled_at": "2026-11-27 21:08:09"
+        },
+        {
+          "model": "mercury-3:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "capabilities": [
+            "text"
+          ],
+          "order": 105,
+          "auto": true
+        },
+        {
+          "model": "mimo-v2.6-pro:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "capabilities": [
+            "text"
+          ],
+          "order": 106,
+          "auto": true,
+          "enabled": false,
+          "disabled_reason": "NOACCESS: 使用 mimo-v2.6-pro:free 需要您对以下提供方的同意：dac、mmo。请在 https://unorouter.com/consents 一次性同意所有缺少的提供方，它适用于这些提供方提供的所有模型。 (request id: 202611270720526128",
+          "disabled_at": "2026-11-27 15:20:52"
+        },
+        {
+          "model": "qwen3.8-flash:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "capabilities": [
+            "text"
+          ],
+          "order": 107,
+          "auto": true
+        },
+        {
+          "model": "qwen4-max:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "capabilities": [
+            "text"
+          ],
+          "order": 108,
+          "auto": true,
+          "enabled": false,
+          "disabled_reason": "NOACCESS: 使用 qwen4-max:free 需要您对以下提供方的同意：acc。请在 https://unorouter.com/consents 一次性同意所有缺少的提供方，它适用于这些提供方提供的所有模型。 (request id: 20261127130814875028209826",
+          "disabled_at": "2026-11-27 21:08:14"
+        },
+        {
+          "model": "tagflow-code-27b:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "capabilities": [
+            "text"
+          ],
+          "order": 109,
+          "auto": true
+        },
+        {
+          "model": "claude-haiku-4.5:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "capabilities": [
+            "text"
+          ],
+          "order": 100,
+          "auto": true
+        },
+        {
+          "model": "claude-opus-5.5:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "capabilities": [
+            "text"
+          ],
+          "order": 101,
+          "auto": true
+        },
+        {
+          "model": "claude-sonnet-5-5:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "capabilities": [
+            "text"
+          ],
+          "order": 102,
+          "auto": true
+        },
+        {
+          "model": "gemini-3-pro:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "capabilities": [
+            "text"
+          ],
+          "order": 103,
+          "auto": true
+        },
+        {
+          "model": "gemma-4-31b:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "capabilities": [
+            "text"
+          ],
+          "order": 104,
+          "auto": true,
+          "enabled": false,
+          "disabled_reason": "NOACCESS: 使用 gemma-4-31b:free 需要您对以下提供方的同意：inf、ddg。请在 https://unorouter.com/consents 一次性同意所有缺少的提供方，它适用于这些提供方提供的所有模型。 (request id: 20261127005411504660",
+          "disabled_at": "2026-11-27 08:54:11"
+        },
+        {
+          "model": "gpt-5-mini:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "capabilities": [
+            "text"
+          ],
+          "order": 105,
+          "auto": true
+        },
+        {
+          "model": "gpt-5.4-mini:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "capabilities": [
+            "text"
+          ],
+          "order": 106,
+          "auto": true
+        },
+        {
+          "model": "gpt-5.4:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "capabilities": [
+            "text"
+          ],
+          "order": 107,
+          "auto": true,
+          "enabled": false,
+          "disabled_reason": "NOACCESS: 使用 gpt-5.4:free 需要您对以下提供方的同意：gai。请在 https://unorouter.com/consents 一次性同意所有缺少的提供方，它适用于这些提供方提供的所有模型。此密钥属于账户 myh0420 (ID 117115)，请登录该账户后再同意。 (r",
+          "disabled_at": "2026-11-29 05:23:27"
+        },
+        {
+          "model": "gpt-6:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "capabilities": [
+            "text"
+          ],
+          "order": 108,
+          "auto": true
+        },
+        {
+          "model": "grok-4.1:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "capabilities": [
+            "text"
+          ],
+          "order": 109,
+          "auto": true
+        },
+        {
+          "model": "qwen3-235b-instruct:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "capabilities": [
+            "text"
+          ],
+          "order": 110,
+          "auto": true,
+          "enabled": false,
+          "disabled_reason": "GONE: Model \"qwen3-235b-instruct:free\" is not offered here. Check the model name for typos, or switch to a model from our supported list. (request",
+          "disabled_at": "2026-11-27 08:54:22"
+        },
+        {
+          "model": "glm-5.1:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "capabilities": [
+            "text"
+          ],
+          "order": 100,
+          "auto": true
+        },
+        {
+          "model": "glm-5:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "capabilities": [
+            "text"
+          ],
+          "order": 101,
+          "auto": true
+        },
+        {
+          "model": "gpt-6.1-sol:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "capabilities": [
+            "text"
+          ],
+          "order": 102,
+          "auto": true
+        },
+        {
+          "model": "particle-1:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "capabilities": [
+            "text"
+          ],
+          "order": 103,
+          "auto": true
+        },
+        {
+          "model": "qwen3-235b:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "capabilities": [
+            "text"
+          ],
+          "order": 104,
+          "auto": true
+        },
+        {
+          "model": "solar-mini-4:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "capabilities": [
+            "text"
+          ],
+          "order": 105,
+          "auto": true
+        },
+        {
+          "model": "step-3.7-flash:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "capabilities": [
+            "text"
+          ],
+          "order": 106,
+          "auto": true
+        },
+        {
+          "model": "gpt-5-nano:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "capabilities": [
+            "text"
+          ],
+          "order": 100,
+          "auto": true,
+          "enabled": false,
+          "disabled_reason": "NOACCESS: 使用 gpt-5-nano:free 需要您对以下提供方的同意：clx。请在 https://unorouter.com/consents 一次性同意所有缺少的提供方，它适用于这些提供方提供的所有模型。 (request id: 2026112713085923674417282",
+          "disabled_at": "2026-11-27 21:08:59"
+        },
+        {
+          "model": "gemini-4-hydrogen:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "capabilities": [
+            "text"
+          ],
+          "order": 100,
+          "auto": true,
+          "enabled": false,
+          "disabled_reason": "NOACCESS: 使用 gemini-4-hydrogen:free 需要您对以下提供方的同意：blz、tab。请在 https://unorouter.com/consents 一次性同意所有缺少的提供方，它适用于这些提供方提供的所有模型。 (request id: 20261127144418",
+          "disabled_at": "2026-11-27 22:44:18"
+        },
+        {
+          "model": "gemini-4-neon:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "capabilities": [
+            "text"
+          ],
+          "order": 101,
+          "auto": true,
+          "enabled": false,
+          "disabled_reason": "NOACCESS: 使用 gemini-4-neon:free 需要您对以下提供方的同意：blz。请在 https://unorouter.com/consents 一次性同意所有缺少的提供方，它适用于这些提供方提供的所有模型。 (request id: 2026112714441903578899",
+          "disabled_at": "2026-11-27 22:44:18"
+        },
+        {
+          "model": "qwen3.8-max:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "capabilities": [
+            "text"
+          ],
+          "order": 102,
+          "auto": true,
+          "enabled": false,
+          "disabled_reason": "NOACCESS: 使用 qwen3.8-max:free 需要您对以下提供方的同意：ccd。请在 https://unorouter.com/consents 一次性同意所有缺少的提供方，它适用于这些提供方提供的所有模型。 (request id: 202611271309018493607008",
+          "disabled_at": "2026-11-27 21:09:01"
+        },
+        {
+          "model": "grok-4.7:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "capabilities": [
+            "text"
+          ],
+          "order": 100,
+          "auto": true,
+          "enabled": false,
+          "disabled_reason": "NOACCESS: 使用 grok-4.7:free 需要您对以下提供方的同意：gkb。请在 https://unorouter.com/consents 一次性同意所有缺少的提供方，它适用于这些提供方提供的所有模型。 (request id: 202611272324006320641048268",
+          "disabled_at": "2026-11-28 07:24:00"
+        },
+        {
+          "model": "command-a-plus-05-2026:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "capabilities": [
+            "text"
+          ],
+          "order": 100,
+          "auto": true
+        },
+        {
+          "model": "plamo-3.0-prime:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "capabilities": [
+            "text"
+          ],
+          "order": 100,
+          "auto": true
+        },
+        {
+          "model": "plamo-3.1-prime:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "capabilities": [
+            "text"
+          ],
+          "order": 101,
+          "auto": true
+        },
+        {
+          "model": "qwen3.7-max:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "capabilities": [
+            "text"
+          ],
+          "order": 102,
+          "auto": true
+        },
+        {
+          "model": "axon-1.8-pro:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "capabilities": [
+            "text"
+          ],
+          "order": 100,
+          "auto": true
+        },
+        {
+          "model": "qwen3.7-plus:free",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "capabilities": [
+            "text"
+          ],
+          "order": 100,
+          "auto": true
+        }
+      ],
+      "enabled": true,
+      "accept_capabilities": [
+        "text"
+      ],
+      "auto_discover": {
+        "require_free": true,
+        "probe_before_add": false,
+        "fetch_deadline_sec": 30,
+        "timeout_sec": 10,
+        "max_members": 50
+      }
+    },
+    {
+      "name": "tokenrhythm",
+      "base_url": "https://tokenrhythm.studio/v1",
+      "credentials": [
+        {
+          "id": "main",
+          "value": "ref:tokenrhythm#0",
+          "order": 0
+        }
+      ],
+      "members": [
+        {
+          "model": "egg-alpha-003",
+          "ctx": 1000000,
+          "reasoning": true,
+          "tools": true,
+          "vision": false,
+          "capabilities": [
+            "text"
+          ],
+          "order": 1
+        }
+      ],
+      "accept_capabilities": [
+        "text"
+      ],
+      "auto_discover": {
+        "enabled": true,
+        "models_path": "/v1/models",
+        "probe_before_add": true,
+        "timeout_sec": 10,
+        "fetch_deadline_sec": 30,
+        "require_free": true,
+        "max_members": 50
+      },
+      "_note": "Free-tier protection: only egg-alpha-003 available for free; others cost CNY"
+    },
+    {
+      "name": "amd",
+      "base_url": "https://developer.amd.com.cn/radeon/api/v1",
+      "credentials": [
+        {
+          "id": "main",
+          "value": "ref:amd#0",
+          "order": 0,
+          "fallback_to_next_model": false
+        }
+      ],
+      "members": [
+        {
+          "model": "DeepSeek-V4.1-Flash",
+          "vision": true,
+          "tools": true,
+          "ctx": 1048576,
+          "reasoning": true,
+          "order": 10,
+          "capabilities": [
+            "text",
+            "image"
+          ]
+        },
+        {
+          "model": "DeepSeek-V4-Flash",
+          "vision": false,
+          "tools": true,
+          "ctx": 1048576,
+          "reasoning": true,
+          "order": 11,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "MiMo-V2.6-Flash",
+          "vision": true,
+          "tools": true,
+          "ctx": 1048576,
+          "reasoning": true,
+          "order": 12,
+          "capabilities": [
+            "text",
+            "image"
+          ]
+        },
+        {
+          "model": "Gemma-4-31B-IT",
+          "vision": true,
+          "tools": true,
+          "ctx": 262144,
+          "reasoning": true,
+          "order": 20,
+          "capabilities": [
+            "text",
+            "image"
+          ]
+        },
+        {
+          "model": "MiniCPM-V-4.7-35B-A3B",
+          "vision": true,
+          "tools": true,
+          "ctx": 262144,
+          "reasoning": true,
+          "order": 21,
+          "capabilities": [
+            "text",
+            "image"
+          ]
+        },
+        {
+          "model": "Qwen3.8-27B",
+          "vision": true,
+          "tools": true,
+          "ctx": 262144,
+          "reasoning": true,
+          "order": 22,
+          "capabilities": [
+            "text",
+            "image"
+          ]
+        },
+        {
+          "model": "GLM-5.3-Flash",
+          "vision": false,
+          "tools": true,
+          "ctx": 262144,
+          "reasoning": true,
+          "order": 24,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "MiniCPM-V-4.7-1B",
+          "vision": true,
+          "tools": true,
+          "ctx": 262144,
+          "reasoning": true,
+          "order": 30,
+          "capabilities": [
+            "text",
+            "image"
+          ]
+        },
+        {
+          "model": "MiniCPM5-2B",
+          "vision": false,
+          "tools": true,
+          "ctx": 131072,
+          "reasoning": true,
+          "order": 31,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "Clef",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 100,
+          "auto": true,
+          "enabled": false,
+          "no_auto_enable": true,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "d3",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 101,
+          "auto": true,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "d3-flash",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "order": 102,
+          "auto": true,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "Hy4-flash",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "capabilities": [
+            "text"
+          ],
+          "order": 100,
+          "auto": true
+        },
+        {
+          "model": "Qwen3.8-Flash-Next",
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false,
+          "capabilities": [
+            "text"
+          ],
+          "order": 100,
+          "auto": true
+        }
+      ],
+      "rate_limit": {
+        "rpm": 20,
+        "max_concurrency": 8
+      },
+      "request_timeout_sec": 45,
+      "max_reasoning_effort": "medium",
+      "normalize_system": true,
+      "_notes_source": "AMD Radeon TokenFactory 限制与注意事项, 来源公众号 mp.weixin.qq.com/s/koUMvYW1TCiEEhgTQkIAog",
+      "B1_dropped_params": "AMD 静默丢弃的参数: stop/seed/logit_bias/logprobs/top_logprobs/top_k/min_p/repetition_penalty — 转不转都一样不生效, 客户端别指望这些生效",
+      "B2_daily_pts": "每日 pts 额度按北京时间 0 点重置; 各账号 daily_cost_limit_usd 不同, 须查 GET /v1/usage 看剩余; 网关无法按美元精确强制, 仅用 rpm 限速兜底",
+      "B3_model_naming": "模型卡片标题带日期后缀(如 DeepSeek-V4-Flash-0731 需去尾); Gemma 卡片写 'Gemma 4 31B' 不是 ID; 我们已用 /models 真实 ID 配置, 不受影响",
+      "B4_nonstandard_models": "AMD 自有 /v1/models 为非标准格式(裸 data 数组, 无 object/owned_by); 网关对外返回标准格式, 客户端看到的没问题",
+      "B5_no_sla": "无 SLA / 模型可无通知下架 / 端点可能重启或吊销 Key; 网关 dead-models 机制可部分应对下架",
+      "B6_tos": "ToS 红线: 一人一把 Key、禁止转售/代理转第三方、勿发机密(AMD 会记录提示词并保留 2 天)",
+      "B7_default_thinking": "默认思考模型(Qwen3.8-Flash-Next/Qwen3.8-27B/GLM-5.3-Flash)不传 reasoning_effort 也思考, 与正文共用 max_tokens 预算 -> content 可能为空, 建议调大 max_tokens",
+      "accept_capabilities": [
+        "text"
+      ],
+      "auto_discover": {
+        "require_free": true,
+        "probe_before_add": false,
+        "fetch_deadline_sec": 30,
+        "timeout_sec": 10,
+        "max_members": 50
+      }
+    },
+    {
+      "name": "pollinations-free",
+      "base_url": "https://text.pollinations.ai/openai",
+      "kind": "openai",
+      "endpoint": "/chat/completions",
+      "credentials": [
+        {
+          "id": "anon",
+          "value": "",
+          "order": 0
+        }
+      ],
+      "members": [
+        {
+          "model": "openai-fast",
+          "order": 1,
+          "capabilities": [
+            "text"
+          ]
+        }
+      ],
+      "enabled": true,
+      "auto_discovered": true,
+      "_note": "Pollinations 免key免注册文本生成 (OpenAI兼容)",
+      "accept_capabilities": [
+        "text"
+      ],
+      "auto_discover": {
+        "require_free": true,
+        "probe_before_add": false,
+        "fetch_deadline_sec": 30,
+        "timeout_sec": 10,
+        "max_members": 50
+      }
+    },
+    {
+      "name": "nvidia-direct",
+      "shared_daily_limit": 0,
+      "base_url": "https://integrate.api.nvidia.com/v1",
+      "managed": true,
+      "credentials": [
+        {
+          "id": "main",
+          "value": "ref:nvidia#0",
+          "order": 0,
+          "fallback_to_next_model": true
+        }
+      ],
+      "members": [
+        {
+          "model": "z-ai/glm-5.3-flash",
+          "vision": true,
+          "tools": true,
+          "ctx": 262144,
+          "reasoning": true,
+          "order": 1,
+          "capabilities": [
+            "text",
+            "image",
+            "tools",
+            "reasoning"
+          ]
+        },
+        {
+          "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+          "vision": true,
+          "tools": true,
+          "ctx": 262144,
+          "reasoning": true,
+          "order": 2,
+          "capabilities": [
+            "text",
+            "image",
+            "tools",
+            "reasoning"
+          ]
+        },
+        {
+          "model": "minimaxai/minimax-m3.1-flash",
+          "vision": false,
+          "tools": true,
+          "ctx": 262144,
+          "reasoning": true,
+          "order": 3,
+          "capabilities": [
+            "text",
+            "tools",
+            "reasoning"
+          ]
+        },
+        {
+          "model": "stepfun-ai/step-5-preview",
+          "vision": true,
+          "tools": true,
+          "ctx": 1000000,
+          "reasoning": true,
+          "order": 4,
+          "capabilities": [
+            "text",
+            "image",
+            "tools",
+            "reasoning"
+          ]
+        },
+        {
+          "model": "deepseek-ai/deepseek-v4.1-flash",
+          "vision": true,
+          "tools": true,
+          "ctx": 1000000,
+          "reasoning": true,
+          "order": 5,
+          "capabilities": [
+            "text",
+            "image",
+            "tools",
+            "reasoning"
+          ],
+          "enabled": false,
+          "disabled_reason": "GONE: {'type': 'about:blank', 'title': 'Gone', 'status': 410, 'detail': \"The model 'deepseek-ai/deepseek-v4.1-flash' has reached its end of life o",
+          "disabled_at": "2026-11-24 21:09:35"
+        },
+        {
+          "model": "mistralai/mistral-large-4-1t-a52b",
+          "vision": true,
+          "tools": true,
+          "ctx": 262144,
+          "reasoning": true,
+          "order": 6,
+          "capabilities": [
+            "text",
+            "image",
+            "tools",
+            "reasoning"
+          ]
+        },
+        {
+          "model": "nvidia/nemotron-3.5-bolt-e4b",
+          "vision": false,
+          "tools": true,
+          "ctx": 262144,
+          "reasoning": true,
+          "order": 7,
+          "capabilities": [
+            "text",
+            "tools",
+            "reasoning"
+          ]
+        },
+        {
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "vision": false,
+          "tools": true,
+          "ctx": 1000000,
+          "reasoning": true,
+          "order": 8,
+          "capabilities": [
+            "text",
+            "tools",
+            "reasoning"
+          ]
+        },
+        {
+          "model": "nvidia/nemotron-3.5-lightning-30b-a3b",
+          "vision": false,
+          "tools": true,
+          "ctx": 1000000,
+          "reasoning": true,
+          "order": 9,
+          "capabilities": [
+            "text",
+            "tools",
+            "reasoning"
+          ]
+        },
+        {
+          "model": "meta/muse-glimmer-30b",
+          "vision": true,
+          "tools": true,
+          "ctx": 131072,
+          "reasoning": true,
+          "order": 10,
+          "capabilities": [
+            "text",
+            "image",
+            "tools",
+            "reasoning"
+          ],
+          "enabled": false,
+          "disabled_reason": "GONE: {'type': 'about:blank', 'title': 'Gone', 'status': 410, 'detail': \"The model 'meta/muse-glimmer-30b' has reached its end of life on 2026-11-",
+          "disabled_at": "2026-11-25 06:44:22"
+        }
+      ],
+      "rate_limit": {
+        "rpm": 40
+      },
+      "auto_discover": {
+        "require_free": true,
+        "probe_before_add": false,
+        "fetch_deadline_sec": 30,
+        "timeout_sec": 10,
+        "max_members": 50
+      }
+    },
+    {
+      "name": "local-lfm3",
+      "shared_daily_limit": 0,
+      "base_url": "http://127.0.0.1:5894/v1",
+      "kind": "openai",
+      "endpoint": "/chat/completions",
+      "request_timeout_sec": 180,
+      "managed": false,
+      "skip_siblings_on_ratelimit": false,
+      "credentials": [
+        {
+          "id": "local",
+          "value": "",
+          "order": 0,
+          "fallback_to_next_model": false
+        }
+      ],
+      "accept_capabilities": [
+        "text"
+      ],
+      "members": [
+        {
+          "model": "lfm3-omni-2b",
+          "vision": false,
+          "tools": false,
+          "ctx": 32768,
+          "reasoning": false,
+          "order": 9999,
+          "manual": true,
+          "pinned": true,
+          "capabilities": [
+            "text"
+          ]
+        },
+        {
+          "model": "lfm3-omni-2b-direct",
+          "vision": false,
+          "tools": false,
+          "ctx": 32768,
+          "reasoning": false,
+          "order": 9999,
+          "manual": true,
+          "pinned": true,
+          "capabilities": [
+            "text"
+          ]
+        }
+      ],
+      "enabled": false,
+      "_note": "本地 llama-server 承载 LiquidAI LFM3-Omni-2B Q4_K_M (E://mayuh//AI//Models//LFM3-Omni-2B). managed=false 跳过巡检; order=9999 让它只在显式指定 model=lfm3-omni-2b 时命中, 不抢兜底链.",
+      "pin_exact_on_stream": true,
+      "max_prompt_tokens": 12000,
+      "_note_ctxfit": "WorkBuddy 单次请求常 37k+ tokens, 远超本地 32k 窗口. 超过 max_prompt_tokens 时网关逐级裁剪 (tools-slim -> tools-drop -> system-trunc -> 历史窗口 -> 单条切片), 见 free_llm_gateway._fit_local_payload. 12000 是速度折中: 32k 也能进, 但 prefill 要 110s.",
+      "_user_disabled": true
+    },
+    {
+      "name": "local-coder",
+      "shared_daily_limit": 0,
+      "base_url": "http://127.0.0.1:5895/v1",
+      "kind": "openai",
+      "endpoint": "/chat/completions",
+      "request_timeout_sec": 180,
+      "managed": false,
+      "skip_siblings_on_ratelimit": false,
+      "credentials": [
+        {
+          "id": "local",
+          "value": "",
+          "order": 0,
+          "fallback_to_next_model": false
+        }
+      ],
+      "accept_capabilities": [
+        "text"
+      ],
+      "members": [
+        {
+          "model": "qwen2.5-coder-7b",
+          "vision": false,
+          "tools": false,
+          "ctx": 4096,
+          "reasoning": false,
+          "order": 9999,
+          "manual": true,
+          "pinned": true,
+          "capabilities": [
+            "text"
+          ]
+        }
+      ],
+      "enabled": true,
+      "_note": "本地 Qwen2.5-Coder-7B-Instruct Q4_K_M (port 5895). 6GB Pascal: 无 FlashAttention -> KV 只能 f16, 4k ctx 是显存上限 (实测 40960 会被 clamp 到 32768, 且 -nkvo 放内存后 prefill 只剩 34 t/s 不可用).",
+      "pin_exact_on_stream": true,
+      "max_prompt_tokens": 3200,
+      "_note_ctxfit": "输入裁到 3200, 留 ~900 给输出. tools 基本会被整块丢弃 —— 4k 窗口装不下 WorkBuddy 的工具定义."
+    }
+  ],
+  "auto_sync": {
+    "_comment": "定期向上游 /models 拉最新清单, 自动增补新模型 / 剔除已下线或运行时死亡的模型. 改动前自动备份 gateway-config.json",
+    "enabled": true,
+    "interval_sec": 21600,
+    "on_start": true,
+    "on_start_delay_sec": 8,
+    "dry_run": false,
+    "backup": true,
+    "max_backups": 5,
+    "prune_dead": true,
+    "dead_models_path": "dead-models.json",
+    "health_check": {
+      "_comment": "运行时健康巡检: 定期发 1-token 探测复查已启用的成员, 失效的自动禁用(记录原因), 之后若恢复则自动重新启用. 这是发现『免费变收费/额度耗尽/模型下线』的主要手段 —— 因为百炼/魔塔的 /models 不返回价格字段, 无法用元数据判免费.",
+      "enabled": true,
+      "interval_sec": 21600,
+      "on_start": true,
+      "on_start_delay_sec": 45,
+      "timeout_sec": 25,
+      "workers": 4,
+      "retries": 1,
+      "retry_delay_sec": 6,
+      "auto_disable": true,
+      "auto_recover": true,
+      "recover_every_runs": 4,
+      "_disable_when": [
+        "PAID: 上游返回欠费/余额不足/需付费 -> 变收费了或免费额度耗尽",
+        "GONE: 模型不存在/已下线",
+        "NOACCESS: key 无权访问该模型(需去平台申请)",
+        "QUOTA: 账户预算配额耗尽(如阿里云 Budget Management)",
+        "UNSUPPORTED: 平台侧无推理供应商(如魔塔 has no provider supported)"
+      ],
+      "_keep_when": [
+        "RATELIMIT: 纯限流/访问量过大 -> 暂时忙, 不禁用",
+        "TIMEOUT: 超时 -> 冷启动或网络抖动, 不禁用"
+      ]
+    },
+    "providers": {
+      "requesty": {
+        "enabled": true,
+        "mode": "replace",
+        "models_path": "/models",
+        "require_free": true,
+        "include_patterns": [],
+        "exclude_patterns": [],
+        "max_members": 20,
+        "order_start": 100,
+        "keep": [],
+        "probe_before_add": true,
+        "apply_upstream_meta": true,
+        "timeout_sec": 25,
+        "fetch_deadline_sec": 180,
+        "probe_deadline_sec": 60,
+        "defaults": {
+          "vision": false,
+          "tools": true,
+          "ctx": 262144,
+          "reasoning": true
+        }
+      },
+      "kilo": {
+        "enabled": true,
+        "mode": "replace",
+        "models_path": "/models",
+        "require_free": false,
+        "include_patterns": [
+          ":free$",
+          "^kilo-auto/"
+        ],
+        "exclude_patterns": [],
+        "max_members": 20,
+        "order_start": 100,
+        "keep": [
+          "kilo-auto/free"
+        ],
+        "probe_before_add": false,
+        "apply_upstream_meta": false,
+        "timeout_sec": 25,
+        "fetch_deadline_sec": 60,
+        "probe_deadline_sec": 45,
+        "defaults": {
+          "vision": false,
+          "tools": false,
+          "ctx": 262144,
+          "reasoning": false
+        }
+      },
+      "agnes": {
+        "enabled": false
+      },
+      "modelscope": {
+        "_comment": "魔塔 ModelScope. 同样无价格字段; 平台侧部分模型 'has no provider supported' 属结构性不可用, 由 health-check 自动禁用.",
+        "enabled": true,
+        "mode": "replace",
+        "models_path": "/models",
+        "require_free": false,
+        "include_patterns": [],
+        "exclude_patterns": [
+          "(?i)(image-edit|imageedit|-pt$|embedding|rerank|tts|asr)"
+        ],
+        "max_members": 100,
+        "order_start": 100,
+        "keep": [],
+        "probe_before_add": false,
+        "apply_upstream_meta": false,
+        "timeout_sec": 25,
+        "fetch_deadline_sec": 90,
+        "probe_deadline_sec": 45,
+        "defaults": {
+          "vision": false,
+          "tools": true,
+          "ctx": 128000,
+          "reasoning": false
+        }
+      },
+      "zhipu": {
+        "_comment": "智谱开放平台. 刻意关闭自动同步: 其 /models 只返回主推的按量计费模型, 不返回免费 Flash 档; 若开启 mode=replace, 自动同步会把手工维护的免费档删掉, 并把付费模型重新启用(有扣费风险). 免费档清单很小且稳定, 手工维护即可.",
+        "enabled": true,
+        "mode": "add_only",
+        "models_path": "/models",
+        "require_free": false,
+        "include_patterns": [
+          "(?i)flash"
+        ],
+        "exclude_patterns": [
+          "(?i)(image|img|vl|vision|video|tts|asr|speech|audio|voice|music|sound|embedding|embed|rerank|reranker|ocr|draw|paint|gen-|waifu|flux|sdxl|diffus|whisper|wav|mp3|moderation|detect|classif|clip|stable-diffusion|realtime|pony|xl|anime|dreamshaper|juggernaut|rev-animated|deliberate|cyberrealistic|absolutereality|nova-anime|nova-furry|seedance|cogview|bge|realistic|abyss|animerge|furry|noob|pickle|big-pickle|flat-2d|fustercluck|lucid|swamp|tunix|wai-cute|prefect|quiet-goodnight|phoenix|albedobase|amponyxl|anything-v5|ntr-mix|mercury-decide|syn-pro|mindshub)"
+        ],
+        "max_members": 50,
+        "order_start": 100,
+        "keep": [
+          "glm-4.7-flash",
+          "glm-4-flash",
+          "glm-4-flash-250414",
+          "glm-4.6v-flash",
+          "glm-4.1v-thinking-flash",
+          "glm-4v-flash"
+        ],
+        "probe_before_add": true,
+        "apply_upstream_meta": false,
+        "timeout_sec": 25,
+        "fetch_deadline_sec": 60,
+        "probe_deadline_sec": 60,
+        "defaults": {
+          "vision": false,
+          "tools": true,
+          "ctx": 131072,
+          "reasoning": false
+        }
+      },
+      "ovhcloud": {
+        "enabled": true,
+        "mode": "replace",
+        "models_path": "/models",
+        "require_free": false,
+        "include_patterns": [],
+        "exclude_patterns": [
+          "(?i)(image|img|vl|vision|video|tts|asr|speech|audio|voice|music|sound|embedding|embed|rerank|reranker|ocr|draw|paint|gen-|waifu|flux|sdxl|diffus|whisper|wav|mp3|moderation|detect|classif|clip|stable-diffusion|realtime|pony|xl|anime|dreamshaper|juggernaut|rev-animated|deliberate|cyberrealistic|absolutereality|nova-anime|nova-furry|seedance|cogview|bge|realistic|abyss|animerge|furry|noob|pickle|big-pickle|flat-2d|fustercluck|lucid|swamp|tunix|wai-cute|prefect|quiet-goodnight|phoenix|albedobase|amponyxl|anything-v5|ntr-mix|mercury-decide|syn-pro|mindshub)"
+        ],
+        "max_members": 40,
+        "order_start": 100,
+        "keep": [],
+        "probe_before_add": false,
+        "apply_upstream_meta": false,
+        "timeout_sec": 25,
+        "fetch_deadline_sec": 90,
+        "probe_deadline_sec": 45,
+        "defaults": {
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false
+        }
+      },
+      "internai": {
+        "enabled": true,
+        "mode": "replace",
+        "models_path": "/models",
+        "require_free": false,
+        "include_patterns": [],
+        "exclude_patterns": [
+          "(?i)(image|img|vl|vision|video|tts|asr|speech|audio|voice|music|sound|embedding|embed|rerank|reranker|ocr|draw|paint|gen-|waifu|flux|sdxl|diffus|whisper|wav|mp3|moderation|detect|classif|clip|stable-diffusion|realtime|pony|xl|anime|dreamshaper|juggernaut|rev-animated|deliberate|cyberrealistic|absolutereality|nova-anime|nova-furry|seedance|cogview|bge|realistic|abyss|animerge|furry|noob|pickle|big-pickle|flat-2d|fustercluck|lucid|swamp|tunix|wai-cute|prefect|quiet-goodnight|phoenix|albedobase|amponyxl|anything-v5|ntr-mix|mercury-decide|syn-pro|mindshub)"
+        ],
+        "max_members": 20,
+        "order_start": 100,
+        "keep": [],
+        "probe_before_add": false,
+        "apply_upstream_meta": false,
+        "timeout_sec": 25,
+        "fetch_deadline_sec": 90,
+        "probe_deadline_sec": 45,
+        "defaults": {
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false
+        }
+      },
+      "novai": {
+        "enabled": true,
+        "mode": "replace",
+        "models_path": "/models",
+        "require_free": false,
+        "include_patterns": [],
+        "exclude_patterns": [
+          "(?i)(image|img|vl|vision|video|tts|asr|speech|audio|voice|music|sound|embedding|embed|rerank|reranker|ocr|draw|paint|gen-|waifu|flux|sdxl|diffus|whisper|wav|mp3|moderation|detect|classif|clip|stable-diffusion|realtime|pony|xl|anime|dreamshaper|juggernaut|rev-animated|deliberate|cyberrealistic|absolutereality|nova-anime|nova-furry|seedance|cogview|bge|realistic|abyss|animerge|furry|noob|pickle|big-pickle|flat-2d|fustercluck|lucid|swamp|tunix|wai-cute|prefect|quiet-goodnight|phoenix|albedobase|amponyxl|anything-v5|ntr-mix|mercury-decide|syn-pro|mindshub)"
+        ],
+        "max_members": 20,
+        "order_start": 100,
+        "keep": [],
+        "probe_before_add": false,
+        "apply_upstream_meta": false,
+        "timeout_sec": 25,
+        "fetch_deadline_sec": 90,
+        "probe_deadline_sec": 45,
+        "defaults": {
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false
+        }
+      },
+      "amd": {
+        "enabled": true,
+        "mode": "replace",
+        "models_path": "/models",
+        "require_free": false,
+        "include_patterns": [],
+        "exclude_patterns": [
+          "(?i)(image|img|vl|vision|video|tts|asr|speech|audio|voice|music|sound|embedding|embed|rerank|reranker|ocr|draw|paint|gen-|waifu|flux|sdxl|diffus|whisper|wav|mp3|moderation|detect|classif|clip|stable-diffusion|realtime|pony|xl|anime|dreamshaper|juggernaut|rev-animated|deliberate|cyberrealistic|absolutereality|nova-anime|nova-furry|seedance|cogview|bge|realistic|abyss|animerge|furry|noob|pickle|big-pickle|flat-2d|fustercluck|lucid|swamp|tunix|wai-cute|prefect|quiet-goodnight|phoenix|albedobase|amponyxl|anything-v5|ntr-mix|mercury-decide|syn-pro|mindshub)"
+        ],
+        "max_members": 30,
+        "order_start": 100,
+        "keep": [],
+        "probe_before_add": false,
+        "apply_upstream_meta": false,
+        "timeout_sec": 25,
+        "fetch_deadline_sec": 90,
+        "probe_deadline_sec": 45,
+        "defaults": {
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false
+        }
+      },
+      "freetheai": {
+        "enabled": true,
+        "mode": "add_only",
+        "models_path": "/models",
+        "require_free": false,
+        "include_patterns": [
+          "(?i):free$"
+        ],
+        "exclude_patterns": [
+          "(?i)(image|img|vl|vision|video|tts|asr|speech|audio|voice|music|sound|embedding|embed|rerank|reranker|ocr|draw|paint|gen-|waifu|flux|sdxl|diffus|whisper|wav|mp3|moderation|detect|classif|clip|stable-diffusion|realtime|pony|xl|anime|dreamshaper|juggernaut|rev-animated|deliberate|cyberrealistic|absolutereality|nova-anime|nova-furry|seedance|cogview|bge|realistic|abyss|animerge|furry|noob|pickle|big-pickle|flat-2d|fustercluck|lucid|swamp|tunix|wai-cute|prefect|quiet-goodnight|phoenix|albedobase|amponyxl|anything-v5|ntr-mix|mercury-decide|syn-pro|mindshub)"
+        ],
+        "max_members": 60,
+        "order_start": 100,
+        "keep": [],
+        "probe_before_add": false,
+        "apply_upstream_meta": false,
+        "timeout_sec": 25,
+        "fetch_deadline_sec": 90,
+        "probe_deadline_sec": 45,
+        "defaults": {
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false
+        }
+      },
+      "unorouter": {
+        "enabled": true,
+        "mode": "add_only",
+        "models_path": "/models",
+        "require_free": false,
+        "include_patterns": [
+          "(?i):free$"
+        ],
+        "exclude_patterns": [
+          "(?i)(image|img|vl|vision|video|tts|asr|speech|audio|voice|music|sound|embedding|embed|rerank|reranker|ocr|draw|paint|gen-|waifu|flux|sdxl|diffus|whisper|wav|mp3|moderation|detect|classif|clip|stable-diffusion|realtime|pony|xl|anime|dreamshaper|juggernaut|rev-animated|deliberate|cyberrealistic|absolutereality|nova-anime|nova-furry|seedance|cogview|bge|realistic|abyss|animerge|furry|noob|pickle|big-pickle|flat-2d|fustercluck|lucid|swamp|tunix|wai-cute|prefect|quiet-goodnight|phoenix|albedobase|amponyxl|anything-v5|ntr-mix|mercury-decide|syn-pro|mindshub)"
+        ],
+        "max_members": 300,
+        "order_start": 100,
+        "keep": [],
+        "probe_before_add": false,
+        "apply_upstream_meta": false,
+        "timeout_sec": 25,
+        "fetch_deadline_sec": 90,
+        "probe_deadline_sec": 45,
+        "defaults": {
+          "vision": false,
+          "tools": false,
+          "ctx": 128000,
+          "reasoning": false
+        }
+      }
+    }
+  },
+  "output_budget": {
+    "enabled": true,
+    "hard_filter": true,
+    "soft_rank": false,
+    "path": ""
+  },
+  "need_estimate": {
+    "enabled": true
+  },
+  "auto_discover": {
+    "enabled": true,
+    "catalog": [
+      {
+        "name": "pollinations-free",
+        "base_url": "https://text.pollinations.ai/openai",
+        "kind": "openai",
+        "endpoint": "/chat/completions",
+        "models_path": "/models",
+        "free": true,
+        "enabled": true,
+        "note": "Pollinations 免key免注册文本生成 (OpenAI兼容)"
+      }
+    ]
+  },
+  "security": {
+    "inbound_auth": {
+      "enabled": false,
+      "keys": [
+        "env:GW_INBOUND_KEY"
+      ],
+      "exempt_paths": [
+        "/healthz"
+      ]
+    },
+    "lan": {
+      "enabled": false,
+      "bind_host": "",
+      "bind_port": 0,
+      "lan_key": "env:GW_LAN_KEY",
+      "require_client_key": false,
+      "client_keys": [],
+      "rate_limit_per_min": 0
+    }
+  },
+  "_retry": {
+    "enabled": true,
+    "budget_sec": 60,
+    "max_retries": 2,
+    "interval": 5
+  },
+  "model_filter": {
+    "enabled": true,
+    "extra": [],
+    "allow": [],
+    "note": "判分/重排/向量/审核/语音/OCR 类模型不进 LLM 候选池：它们会 200 返回看似正常的垃圾。extra 追加屏蔽词，allow 里的词命中则强制放行（优先级最高）"
+  }
+}

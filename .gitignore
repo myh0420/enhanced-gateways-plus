@@ -1,0 +1,33 @@
+# 凭证与运行时状态（绝不入库）
+shared/env.local.bat
+shared/credentials.json
+**/*credentials*.json
+**/*key-stats.json
+**/dead-models.json
+**/out-budget.json
+**/.env
+**/*.pem
+**/*.key
+
+# 日志、产物、缓存
+**/logs/
+**/outputs/
+**/enh_state/
+**/__pycache__/
+**/*.pyc
+**/*.log
+**/*.tmp
+**/*.pid
+**/.stop-gateway
+
+# 历史备份
+_backup_*/
+**/*.bak
+**/*.bak-*
+
+# 编辑器 / 系统
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
+.DS_Store

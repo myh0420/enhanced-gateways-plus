@@ -1,0 +1,780 @@
+{
+  "host": "127.0.0.1",
+  "port": 8798,
+  "log_path": "logs/image-gateway.log",
+  "output_dir": "outputs/images",
+  "key_stats_path": "image-key-stats.json",
+  "default_model": "agnes-image-2.5-flash",
+  "default_size": "1024x1024",
+  "request_timeout_sec": 660,
+  "cooldown_seconds": {
+    "rate_limited": 60,
+    "server_error": 30,
+    "auth_error": 3600,
+    "queue_full": 120,
+    "invalid_request": 60
+  },
+  "reference_image": {
+    "_note": "参考图预处理: 发给上游前把超标的图压进 max_kb。只压超标的, 未超标原样透传。单次请求可传 ref_image_compress=false 关闭。",
+    "compress": true,
+    "max_kb": 700,
+    "max_side": 2048,
+    "format": "jpeg",
+    "quality_start": 90,
+    "quality_min": 58
+  },
+  "async_callback": {
+    "enabled": true,
+    "sync_budget_sec": 45,
+    "sync_budget_cap_sec": 300,
+    "bootstrap_estimate_sec": 90,
+    "retry_seconds": [
+      1,
+      5,
+      15,
+      60
+    ],
+    "push_timeout_sec": 30,
+    "max_inline_bytes": 0,
+    "poll_ttl_hours": 24,
+    "allow_private_callback": true
+  },
+  "groups": [
+    {
+      "name": "zhipu-image",
+      "_note": "智谱 CogView-3-Flash: 官方免费文生图模型, 国内直连, 中文理解好, OpenAI 兼容. 出图 URL 有效期 24h, 网关已自动落盘.",
+      "kind": "openai",
+      "shared_daily_limit": 0,
+      "base_url": "https://open.bigmodel.cn/api/paas/v4",
+      "endpoint": "/images/generations",
+      "api_key_env": "ZHIPU_API_KEY",
+      "credentials": [
+        {
+          "id": "main",
+          "value": "ref:zhipu#0",
+          "order": 0,
+          "fallback_to_next_model": true
+        },
+        {
+          "id": "k0",
+          "value": "ref:zhipu#1",
+          "order": 1,
+          "fallback_to_next_model": true
+        }
+      ],
+      "members": [
+        {
+          "model": "cogview-3-flash",
+          "order": 1,
+          "supports_size": true,
+          "supports_response_format": false,
+          "sizes": [
+            "1024x1024",
+            "768x1344",
+            "864x1152",
+            "1344x768",
+            "1152x864",
+            "1440x720",
+            "720x1440"
+          ],
+          "request_overrides": {
+            "drop": [
+              "size"
+            ]
+          },
+          "capabilities": [
+            "image"
+          ],
+          "max_pixels": 2500000
+        }
+      ],
+      "enabled": false,
+      "accept_capabilities": [
+        "image"
+      ]
+    },
+    {
+      "name": "pollinations-image",
+      "_note": "Pollinations 免key图片, 接管已有 pollinations-image 组",
+      "kind": "get_binary",
+      "shared_daily_limit": 0,
+      "base_url": "https://image.pollinations.ai",
+      "endpoint": "/prompt/{prompt}",
+      "query_map": {
+        "width": "width",
+        "height": "height",
+        "seed": "seed",
+        "model": "model"
+      },
+      "default_params": {
+        "model": "flux"
+      },
+      "credentials": [
+        {
+          "id": "anon",
+          "value": "",
+          "order": 0
+        }
+      ],
+      "members": [
+        {
+          "model": "flux",
+          "order": 30,
+          "supports_size": true,
+          "supports_response_format": false,
+          "sizes": [
+            "1024x1024",
+            "1024x1536",
+            "1536x1024",
+            "768x1024",
+            "1024x768"
+          ],
+          "capabilities": [
+            "image"
+          ],
+          "max_pixels": 2500000
+        },
+        {
+          "model": "turbo",
+          "order": 31,
+          "supports_size": true,
+          "supports_response_format": false,
+          "sizes": [
+            "1024x1024",
+            "1024x1536",
+            "1536x1024"
+          ],
+          "capabilities": [
+            "image"
+          ],
+          "max_pixels": 2500000
+        }
+      ],
+      "enabled": false,
+      "auto_discovered": true,
+      "accept_capabilities": [
+        "image"
+      ],
+      "_user_disabled": true
+    },
+    {
+      "name": "agnes-image",
+      "shared_daily_limit": 0,
+      "base_url": "https://apihub.agnes-ai.com/v1",
+      "endpoint": "/images/generations",
+      "api_key_env": "AGNES_API_KEY",
+      "img2img": {
+        "field": "extra_body.image",
+        "as_array": true,
+        "collect_from": [
+          "image",
+          "image_url"
+        ]
+      },
+      "credentials": [
+        {
+          "id": "main",
+          "value": "ref:agnes#2",
+          "order": 0,
+          "fallback_to_next_model": true
+        },
+        {
+          "id": "k0",
+          "value": "ref:agnes#0",
+          "order": 1,
+          "fallback_to_next_model": true
+        },
+        {
+          "id": "k1",
+          "value": "ref:agnes#1",
+          "order": 2,
+          "fallback_to_next_model": true
+        }
+      ],
+      "members": [
+        {
+          "model": "agnes-image-2.5-flash",
+          "order": 2,
+          "supports_size": true,
+          "supports_response_format": false,
+          "sizes": [
+            "1024x1024",
+            "1024x1536",
+            "1536x1024",
+            "768x1024",
+            "1024x768"
+          ],
+          "capabilities": [
+            "image"
+          ],
+          "max_pixels": 2500000,
+          "supports_negative_prompt": false
+        },
+        {
+          "model": "agnes-image-2.1-flash",
+          "order": 3,
+          "supports_size": true,
+          "supports_response_format": false,
+          "sizes": [
+            "1024x1024",
+            "1024x1536",
+            "1536x1024"
+          ],
+          "capabilities": [
+            "image"
+          ],
+          "max_pixels": 2500000,
+          "supports_negative_prompt": false
+        },
+        {
+          "model": "agnes-image-2.0-flash",
+          "order": 4,
+          "supports_size": true,
+          "supports_response_format": true,
+          "sizes": [
+            "1024x1024",
+            "1024x1536",
+            "1536x1024"
+          ],
+          "capabilities": [
+            "image"
+          ],
+          "max_pixels": 2500000,
+          "supports_negative_prompt": false
+        }
+      ],
+      "enabled": true,
+      "rate_limit": {
+        "max_concurrency": 2
+      },
+      "accept_capabilities": [
+        "image"
+      ],
+      "drop_params": [
+        "negative_prompt"
+      ],
+      "retry": {
+        "enabled": true,
+        "budget_sec": 90,
+        "max_retries": 3,
+        "interval": 5
+      }
+    },
+    {
+      "name": "novai-image",
+      "_note": "NovAI (aiapi-pro.com) CogView-3-Flash: 智谱免费文生图经 aiapi-pro 代理. 出图带平台强制的 'AI生成' 水印, 返回 data[0].url (网关自动落盘). OpenAI 兼容.",
+      "kind": "openai",
+      "shared_daily_limit": 0,
+      "base_url": "https://aiapi-pro.com/v1",
+      "endpoint": "/images/generations",
+      "api_key_env": "NOVAI_API_KEY",
+      "credentials": [
+        {
+          "id": "main",
+          "value": "ref:novai#0",
+          "order": 0,
+          "fallback_to_next_model": true
+        }
+      ],
+      "members": [
+        {
+          "model": "cogview-3-flash",
+          "order": 20,
+          "supports_size": true,
+          "supports_response_format": false,
+          "sizes": [
+            "1024x1024",
+            "768x1344",
+            "864x1152",
+            "1344x768",
+            "1152x864",
+            "1440x720",
+            "720x1440"
+          ],
+          "capabilities": [
+            "image"
+          ],
+          "max_pixels": 2500000
+        }
+      ],
+      "enabled": false,
+      "accept_capabilities": [
+        "image"
+      ]
+    },
+    {
+      "name": "unorouter",
+      "_note": "UnoRouter 免费图片池 (OpenAI 兼容 /v1/images/generations). 实测可用的免费 :free 图模型已逐个探测确认. 每模型每账户 1 张/60 分钟 (实测). 网关按 model 级冷却做轮换: 用过的模型冷却 3600s, 下次自动换下一个可用模型 -> 32 个模型理论每小时最多 32 张, 单模型严格 1 张/小时.",
+      "kind": "openai",
+      "shared_daily_limit": 0,
+      "base_url": "https://api.unorouter.com/v1",
+      "endpoint": "/images/generations",
+      "api_key_env": "UNOROUTER_API_KEY",
+      "credentials": [
+        {
+          "id": "main",
+          "value": "ref:unorouter#0",
+          "order": 0,
+          "fallback_to_next_model": true
+        }
+      ],
+      "post_success_cooldown_sec": 3600,
+      "members": [
+        {
+          "model": "tunix-pony:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 0,
+          "reasoning": 0,
+          "order": 5000,
+          "capabilities": [
+            "image"
+          ]
+        },
+        {
+          "model": "swamponyxl:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 0,
+          "reasoning": 0,
+          "order": 5001,
+          "capabilities": [
+            "image"
+          ]
+        },
+        {
+          "model": "cyberrealistic-pony:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 0,
+          "reasoning": 0,
+          "order": 5002,
+          "capabilities": [
+            "image"
+          ]
+        },
+        {
+          "model": "dreamshaper:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 0,
+          "reasoning": 0,
+          "order": 5003,
+          "capabilities": [
+            "image"
+          ]
+        },
+        {
+          "model": "sdxl-lightning:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 0,
+          "reasoning": 0,
+          "order": 5004,
+          "capabilities": [
+            "image"
+          ]
+        },
+        {
+          "model": "anything-v5:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 0,
+          "reasoning": 0,
+          "order": 5005,
+          "capabilities": [
+            "image"
+          ]
+        },
+        {
+          "model": "ntr-mix-il-noob-xl:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 0,
+          "reasoning": 0,
+          "order": 5006,
+          "capabilities": [
+            "image"
+          ]
+        },
+        {
+          "model": "phoenix-1.0:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 0,
+          "reasoning": 0,
+          "order": 5007,
+          "capabilities": [
+            "image"
+          ]
+        },
+        {
+          "model": "agnes-image-2.5-flash:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 0,
+          "reasoning": 0,
+          "order": 5008,
+          "capabilities": [
+            "image"
+          ]
+        },
+        {
+          "model": "wai-cute-pony:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 0,
+          "reasoning": 0,
+          "order": 5009,
+          "capabilities": [
+            "image"
+          ]
+        },
+        {
+          "model": "nova-furry-pony:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 0,
+          "reasoning": 0,
+          "order": 5010,
+          "capabilities": [
+            "image"
+          ]
+        },
+        {
+          "model": "lucid-origin:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 0,
+          "reasoning": 0,
+          "order": 5011,
+          "capabilities": [
+            "image"
+          ]
+        },
+        {
+          "model": "icbinp-i-cant-believe-its-not-photography:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 0,
+          "reasoning": 0,
+          "order": 5012,
+          "capabilities": [
+            "image"
+          ]
+        },
+        {
+          "model": "agnes-image-2.0-flash:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 0,
+          "reasoning": 0,
+          "order": 5013,
+          "capabilities": [
+            "image"
+          ]
+        },
+        {
+          "model": "amponyxl:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 0,
+          "reasoning": 0,
+          "order": 5014,
+          "capabilities": [
+            "image"
+          ]
+        },
+        {
+          "model": "flux-2-dev:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 0,
+          "reasoning": 0,
+          "order": 5015,
+          "capabilities": [
+            "image"
+          ]
+        },
+        {
+          "model": "flat-2d-animerge:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 0,
+          "reasoning": 0,
+          "order": 5016,
+          "capabilities": [
+            "image"
+          ]
+        },
+        {
+          "model": "juggernaut-xl:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 0,
+          "reasoning": 0,
+          "order": 5017,
+          "capabilities": [
+            "image"
+          ]
+        },
+        {
+          "model": "albedobase-xl-sdxl:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 0,
+          "reasoning": 0,
+          "order": 5018,
+          "capabilities": [
+            "image"
+          ]
+        },
+        {
+          "model": "wai-nsfw-illustrious-sdxl:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 0,
+          "reasoning": 0,
+          "order": 5019,
+          "capabilities": [
+            "image"
+          ]
+        },
+        {
+          "model": "deliberate:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 0,
+          "reasoning": 0,
+          "order": 5020,
+          "capabilities": [
+            "image"
+          ]
+        },
+        {
+          "model": "fustercluck:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 0,
+          "reasoning": 0,
+          "order": 5021,
+          "capabilities": [
+            "image"
+          ]
+        },
+        {
+          "model": "albedobase-xl-31:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 0,
+          "reasoning": 0,
+          "order": 5022,
+          "capabilities": [
+            "image"
+          ]
+        },
+        {
+          "model": "flux-2-klein-4b:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 0,
+          "reasoning": 0,
+          "order": 5023,
+          "capabilities": [
+            "image"
+          ]
+        },
+        {
+          "model": "rev-animated:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 0,
+          "reasoning": 0,
+          "order": 5024,
+          "capabilities": [
+            "image"
+          ]
+        },
+        {
+          "model": "flux-2-klein-9b:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 0,
+          "reasoning": 0,
+          "order": 5025,
+          "capabilities": [
+            "image"
+          ]
+        },
+        {
+          "model": "prefect-pony:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 0,
+          "reasoning": 0,
+          "order": 5026,
+          "capabilities": [
+            "image"
+          ]
+        },
+        {
+          "model": "flux.1-schnell:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 0,
+          "reasoning": 0,
+          "order": 5027,
+          "capabilities": [
+            "image"
+          ]
+        },
+        {
+          "model": "absolutereality:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 0,
+          "reasoning": 0,
+          "order": 5028,
+          "capabilities": [
+            "image"
+          ]
+        },
+        {
+          "model": "quiet-goodnight-xl:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 0,
+          "reasoning": 0,
+          "order": 5029,
+          "capabilities": [
+            "image"
+          ]
+        },
+        {
+          "model": "nova-anime-xl:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 0,
+          "reasoning": 0,
+          "order": 5030,
+          "capabilities": [
+            "image"
+          ]
+        },
+        {
+          "model": "agnes-image-2.1-flash:free",
+          "vision": 0,
+          "tools": 0,
+          "ctx": 0,
+          "reasoning": 0,
+          "order": 5031,
+          "capabilities": [
+            "image"
+          ]
+        }
+      ],
+      "managed": false,
+      "enabled": false,
+      "rate_limit": {
+        "max_concurrency": 4
+      },
+      "accept_capabilities": [
+        "image"
+      ]
+    },
+    {
+      "name": "local-comfyui",
+      "_note": "本地 ComfyUI 经 8198 薄适配服务。适配层把 A1111 风格 /sdapi/v1/txt2img 转成 ComfyUI /prompt API 工作流（7 节点，输入名已按 /object_info 核对）。仅有一个 checkpoint: sd_xl_base_1.0.safetensors，6GB 显存下钳到 <=768px / <=20 steps / batch 1，串行执行。",
+      "kind": "comfyui",
+      "shared_daily_limit": 0,
+      "base_url": "http://127.0.0.1:8198",
+      "endpoint": "/sdapi/v1/txt2img",
+      "credentials": [
+        {
+          "id": "anon",
+          "value": "",
+          "order": 0,
+          "fallback_to_next_model": true
+        }
+      ],
+      "comfyui_config": {
+        "negative_prompt": "blurry, low quality, worst quality, deformed, ugly, bad anatomy, disfigured, watermark, text, signature",
+        "width": 512,
+        "height": 512,
+        "steps": 15,
+        "sampler_name": "euler_ancestral",
+        "scheduler": "normal",
+        "cfg_scale": 7.0
+      },
+      "members": [
+        {
+          "model": "stable-diffusion-v1-5",
+          "order": 50,
+          "abbr": "sd15",
+          "capabilities": [
+            "image"
+          ]
+        }
+      ],
+      "enabled": false,
+      "img2img": {
+        "field": "image",
+        "as_array": false,
+        "collect_from": [
+          "image"
+        ]
+      },
+      "rate_limit": {
+        "max_concurrency": 1
+      },
+      "accept_capabilities": [
+        "image"
+      ]
+    }
+  ],
+  "auto_discover": {
+    "enabled": true,
+    "catalog": [
+      {
+        "name": "pollinations-image",
+        "base_url": "https://image.pollinations.ai",
+        "kind": "get_binary",
+        "endpoint": "/prompt/{prompt}",
+        "models": [
+          "flux",
+          "turbo"
+        ],
+        "free": true,
+        "enabled": true,
+        "takeover": true,
+        "note": "Pollinations 免key图片, 接管已有 pollinations-image 组"
+      }
+    ]
+  },
+  "security": {
+    "inbound_auth": {
+      "enabled": false,
+      "keys": [
+        "env:GW_INBOUND_KEY"
+      ],
+      "exempt_paths": [
+        "/healthz"
+      ]
+    },
+    "lan": {
+      "enabled": false,
+      "bind_host": "",
+      "bind_port": 0,
+      "lan_key": "env:GW_LAN_KEY",
+      "require_client_key": false,
+      "client_keys": [],
+      "rate_limit_per_min": 0
+    }
+  },
+  "_retry": {
+    "enabled": true,
+    "budget_sec": 90,
+    "max_retries": 3,
+    "interval": 5
+  }
+}

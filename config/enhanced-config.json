@@ -1,0 +1,80 @@
+{
+  "_comment": "Enhanced Gateways 统一配置。端口不填则用下方 defaults；环境变量 EG_LLM_PORT / EG_IMAGE_PORT / EG_VIDEO_PORT / EG_PANEL_PORT 优先级最高。",
+  "ports": {
+    "llm": 8797,
+    "image": 8798,
+    "video": 8799,
+    "tts": 8796,
+    "panel": 8897
+  },
+  "defaults": {
+    "llm": 8797,
+    "image": 8798,
+    "video": 8799,
+    "tts": 8796,
+    "panel": 8897
+  },
+  "cache": {
+    "enabled": true,
+    "ttl_sec": 600,
+    "max_entries": 500,
+    "components": [
+      "llm",
+      "image"
+    ]
+  },
+  "fusion": {
+    "enabled": true,
+    "size": 3,
+    "judge_model": "auto",
+    "timeout_sec": 90,
+    "names": [
+      "fusion",
+      "fusion:fast"
+    ]
+  },
+  "protocols": {
+    "anthropic": true,
+    "gemini": true,
+    "ollama": true
+  },
+  "observability": {
+    "enhanced_health": true,
+    "event_bus": true
+  },
+  "route_audit": {
+    "_comment": "路由变更审计：客户端指定的模型被停用/不可用而由其它模型完成时，在响应头与响应体字段标注「已改路由」。enabled=false 只关标注，不改路由行为；annotate_body=false 时仅保留响应头（对严格校验 OpenAI schema 的客户端更友好）。",
+    "enabled": true,
+    "annotate_body": true,
+    "emit_events": true
+  },
+  "security": {
+    "_comment": "P4 面板安全加固。默认全部关闭以保持本地零副作用；仅在把面板暴露到局域网/反向代理时才开启。auth.enabled=true 时所有写操作需 X-Panel-Token 头（值取环境变量 EG_PANEL_TOKEN，未设则拒绝写）；cors_allow_all=true 才返回 Access-Control-Allow-Origin:*（默认仅同源）；reveal_plaintext=true 才在 reveal/reveal_credential 返回明文 key（默认打码）。",
+    "auth": {
+      "enabled": false
+    },
+    "cors_allow_all": false,
+    "reveal_plaintext": false
+  },
+  "config_validation": {
+    "_comment": "启动时配置校验: enabled=false 跳过(默认,零开销); enabled=true+strict=false 告警不阻断; strict=true 校验失败直接退出启动。",
+    "enabled": false,
+    "strict": false
+  },
+  "token_compression": {
+    "_comment": "请求级Token压缩(无损): drop_empty删除空content消息, merge_system合并相邻system消息。默认关闭。",
+    "enabled": false,
+    "drop_empty": true,
+    "merge_system": true
+  },
+  "rotation": {
+    "_comment": "候选轮询方式。hash=旧行为(相同请求内容→固定起始位置, 便于调试但会让相同prompt反复打同一组触发限流); counter=线程安全全局递增轮询(每个请求轮到下一个候选, 相同请求不再固定命中)。默认 hash 保持零副作用; 改后需重启网关。",
+    "mode": "hash"
+  },
+  "rate_limit_defaults": {
+    "_comment": "无 rpm 配置的组的兜底令牌桶。默认关闭。enabled=true 时, 未显式配 rate_limit.rpm 的组按 (base_rpm + per_member_rpm*活跃成员数) 计算保守 rpm, 主动退避避免撞上游限流。已显式配 rpm 的组不受影响。",
+    "enabled": false,
+    "base_rpm": 10,
+    "per_member_rpm": 2
+  }
+}
