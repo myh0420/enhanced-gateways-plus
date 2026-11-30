@@ -15,7 +15,7 @@
   C. /v1/models 不暴露非对话模型
   D. X-EG-NoCache: 不读缓存、不写缓存
   E. 自动化同步不新增非对话模型
-供 CI / 手工复跑: python tools/selftest_p9_junk_models.py
+供 CI / 手工复跑: python tests/selftest_p9_junk_models.py
 """
 import json
 import os

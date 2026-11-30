@@ -9,7 +9,7 @@
   D. 接线:               410 记 model-gone / 长冷却 / 继续试下一个成员
   E. 接线:               429 文案里的 1800s 真的落到冷却上
   F. 死亡模型不再进候选、不再出现在 /v1/models
-供 CI / 手工复跑: python tools/selftest_p7_upstream_signals.py
+供 CI / 手工复跑: python tests/selftest_p7_upstream_signals.py
 """
 import json
 import os

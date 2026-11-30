@@ -19,7 +19,7 @@
   C 视频网关出口: 默认关闭时零副作用、开启后推元数据(不内嵌)、重复终态不重推
   D 视频轮询失败落地: 上游报错立刻 failed + 触发出口、在跑的不动、已收尾的不覆盖
 
-用法: python tools/selftest_p10_async_callback.py
+用法: python tests/selftest_p10_async_callback.py
 """
 import base64
 import hashlib

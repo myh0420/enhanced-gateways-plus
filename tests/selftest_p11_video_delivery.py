@@ -21,7 +21,7 @@
   D10 回调 body 的 video 段带 url / local_url
   D11 mode=async 老写法 -> 映射成投递模式，不污染生成模式
 
-用法: python tools/selftest_p11_video_delivery.py
+用法: python tests/selftest_p11_video_delivery.py
 """
 import importlib.util
 import json

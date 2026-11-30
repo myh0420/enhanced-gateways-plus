@@ -15,7 +15,7 @@
   D. 组级止损: 同组命中达阈值后本次请求跳过该组其余成员
   E. 探测分类: 面板测试按钮显示 UPSTREAM 而不是 ERROR
   F. 边界: body 过大(400) / 参数错(400) 不被误判为上游故障
-供 CI / 手工复跑: python tools/selftest_p8_upstream_fault.py
+供 CI / 手工复跑: python tests/selftest_p8_upstream_fault.py
 """
 import json
 import os

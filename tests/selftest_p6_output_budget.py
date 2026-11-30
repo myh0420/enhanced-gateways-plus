@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""tools/selftest_p6_output_budget.py -- P6 输出预算感知路由 回归自测
+"""tests/selftest_p6_output_budget.py -- P6 输出预算感知路由 回归自测
 
 覆盖：
   A. 观测口径（length 分「上游硬顶」与「调用方预算用尽」，后者不得记天花板）
@@ -10,7 +10,7 @@
   F. 缓存层：截断响应不写入、命中后剔除
   G. 接线：max_tokens 超过已知天花板的成员被跳过，且真的没发请求
 
-用法: python tools/selftest_p6_output_budget.py
+用法: python tests/selftest_p6_output_budget.py
 退出码 0 = 全通过。
 """
 import json

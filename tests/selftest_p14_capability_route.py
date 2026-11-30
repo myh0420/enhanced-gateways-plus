@@ -3,7 +3,7 @@
 """P14 自测: 按输出需求自动选模型 (auto 别名 / 点名降级 / 死局报错).
 
 纯函数测试 + 模拟网关插入点, 不发真实上游请求。
-运行: python tools/selftest_p14_capability_route.py
+运行: python tests/selftest_p14_capability_route.py
 """
 import os
 import sys

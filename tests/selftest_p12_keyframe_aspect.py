@@ -22,7 +22,7 @@
   N 由 image 推断模式 -> 图保留（老行为不变）
   O 显式 keyframe + image + first_frame -> 两者都保留
 
-用法: python tools/selftest_p12_keyframe_aspect.py
+用法: python tests/selftest_p12_keyframe_aspect.py
 """
 import importlib.util
 import json
