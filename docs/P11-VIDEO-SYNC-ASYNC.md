@@ -162,7 +162,7 @@ curl -s "http://127.0.0.1:8799/v1/videos/vt_xxx?wait=30"
   "progress": 100,
   "url": "https://上游临时地址/v.mp4",
   "file": "vid-agnes-20261126-074500-a1b2c3.mp4",
-  "local_path": "E:\\mayuh\\AI\\EnhancedGatewaysPlus\\video\\outputs\\vid-agnes-....mp4",
+  "local_path": "E:\\<USER>\\AI\\EnhancedGatewaysPlus\\video\\outputs\\vid-agnes-....mp4",
   "local_url": "http://127.0.0.1:8799/files/vid-agnes-....mp4",
   "error": null,
   "created_at": 1795650000,

@@ -9,9 +9,9 @@ rem    quantization (-ctk/-ctv q8_0) does NOT work. Keep ctx small
 rem    and KV in f16. 4k ctx is the safe point for 6GB.
 rem ============================================================
 setlocal
-set "CUDA_BIN=E:\mayuh\AI\CUDA\v12.6\bin"
-set "LLAMA_BIN=E:\mayuh\AI\llama.cpp\build-cuda\bin"
-set "MODEL=E:\mayuh\AI\Models\Qwen2.5-Coder-7B\Qwen2.5-Coder-7B-Instruct-Q4_K_M.gguf"
+set "CUDA_BIN=E:\<USER>\AI\CUDA\v12.6\bin"
+set "LLAMA_BIN=E:\<USER>\AI\llama.cpp\build-cuda\bin"
+set "MODEL=E:\<USER>\AI\Models\Qwen2.5-Coder-7B\Qwen2.5-Coder-7B-Instruct-Q4_K_M.gguf"
 
 if not defined CODER_PORT set "CODER_PORT=5895"
 if not defined CODER_CTX  set "CODER_CTX=4096"

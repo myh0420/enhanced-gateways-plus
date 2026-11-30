@@ -24,11 +24,11 @@ OK via local-lfm3::lfm3-omni-2b::local (user-specified)
 
 | 项 | 路径 |
 |---|---|
-| 主权重 (1048.7 MB) | `E:\mayuh\AI\Models\LFM3-Omni-2B\LFM3-Omni-2B-Q4_K_M.gguf` |
-| 视觉/音频投影 (278.1 MB) | `E:\mayuh\AI\Models\LFM3-Omni-2B\mmproj-LFM3-Omni-2B-Q4_K_M.gguf` |
-| llama.cpp CUDA 构建 | `E:\mayuh\AI\llama.cpp\build-cuda\bin\llama-server.exe` |
-| CUDA 12.6 运行时 | `E:\mayuh\AI\CUDA\v12.6\bin` |
-| 本地服务启动脚本 | `E:\mayuh\AI\EnhancedGatewaysPlus\scripts\start-lfm3-omni.bat` |
+| 主权重 (1048.7 MB) | `E:\<USER>\AI\Models\LFM3-Omni-2B\LFM3-Omni-2B-Q4_K_M.gguf` |
+| 视觉/音频投影 (278.1 MB) | `E:\<USER>\AI\Models\LFM3-Omni-2B\mmproj-LFM3-Omni-2B-Q4_K_M.gguf` |
+| llama.cpp CUDA 构建 | `E:\<USER>\AI\llama.cpp\build-cuda\bin\llama-server.exe` |
+| CUDA 12.6 运行时 | `E:\<USER>\AI\CUDA\v12.6\bin` |
+| 本地服务启动脚本 | `E:\<USER>\AI\EnhancedGatewaysPlus\scripts\start-lfm3-omni.bat` |
 
 ## 3. 启动 / 停止（已并入一键脚本）
 
@@ -228,7 +228,7 @@ GET /v1/audio/speech 探测端点 → HTTP 200（finalize.py 的合成前探测�
 
 | 现象 | 原因 | 处理 |
 |---|---|---|
-| `llama-server` 秒退，退出码 `-1073741515` | 缺 CUDA 运行时 DLL | PATH 加 `E:\mayuh\AI\CUDA\v12.6\bin` |
+| `llama-server` 秒退，退出码 `-1073741515` | 缺 CUDA 运行时 DLL | PATH 加 `E:\<USER>\AI\CUDA\v12.6\bin` |
 | 网关卡在 `:8797` 返回 502 | 网关进程僵死 | 结束进程后重跑 `启动核心网关.bat` |
 | 流式回复的 model 不是 `lfm3-omni-2b` | 补丁未生效或未重启网关 | 确认 `pin_exact_on_stream` 且已重启 |
 | 网关里看不到 `lfm3-omni-2b` | 配置未重载 | 重启网关 |

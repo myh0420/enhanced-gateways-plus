@@ -1,8 +1,8 @@
 # EnhancedGatewaysPlus P4 修复交付报告
 
 **日期**: 2026-11-23  
-**项目**: `E:\mayuh\AI\EnhancedGatewaysPlus\`  
-**原项目**: `E:\mayuh\AI\Enhanced Gateways\`（只读，零修改）
+**项目**: `E:\<USER>\AI\EnhancedGatewaysPlus\`  
+**原项目**: `E:\<USER>\AI\Enhanced Gateways\`（只读，零修改）
 
 ---
 
@@ -106,7 +106,7 @@ LLM 网关启动             ✓ 13 组 291 成员加载完毕
 
 ### 原项目影响
 ```
-find "E:\mayuh\AI\Enhanced Gateways" -newermt ... → 0 个文件
+find "E:\<USER>\AI\Enhanced Gateways" -newermt ... → 0 个文件
 → 原项目零写入，完全隔离。
 ```
 

@@ -5186,7 +5186,7 @@
         }
       ],
       "enabled": false,
-      "_note": "本地 llama-server 承载 LiquidAI LFM3-Omni-2B Q4_K_M (E://mayuh//AI//Models//LFM3-Omni-2B). managed=false 跳过巡检; order=9999 让它只在显式指定 model=lfm3-omni-2b 时命中, 不抢兜底链.",
+      "_note": "本地 llama-server 承载 LiquidAI LFM3-Omni-2B Q4_K_M (E://<USER>//AI//Models//LFM3-Omni-2B). managed=false 跳过巡检; order=9999 让它只在显式指定 model=lfm3-omni-2b 时命中, 不抢兜底链.",
       "pin_exact_on_stream": true,
       "max_prompt_tokens": 12000,
       "_note_ctxfit": "WorkBuddy 单次请求常 37k+ tokens, 远超本地 32k 窗口. 超过 max_prompt_tokens 时网关逐级裁剪 (tools-slim -> tools-drop -> system-trunc -> 历史窗口 -> 单条切片), 见 free_llm_gateway._fit_local_payload. 12000 是速度折中: 32k 也能进, 但 prefill 要 110s.",

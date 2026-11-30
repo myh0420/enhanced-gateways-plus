@@ -223,8 +223,8 @@ def _engine_openai(text, voice, fmt, model, src, log):
 
 
 _FFMPEG_FALLBACKS = (
-    r"E:\mayuh\AI\OpenMontage\tools\ffmpeg\ffmpeg.exe",
-    r"E:\mayuh\AI\OpenMontage\tools\ffmpeg\ffmpeg",
+    r"E:\<USER>\AI\OpenMontage\tools\ffmpeg\ffmpeg.exe",
+    r"E:\<USER>\AI\OpenMontage\tools\ffmpeg\ffmpeg",
 )
 
 _FMT_EXT = {"mp3": "mp3", "aac": "m4a", "m4a": "m4a", "flac": "flac", "ogg": "ogg", "opus": "opus"}

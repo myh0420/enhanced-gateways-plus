@@ -1,7 +1,7 @@
 # TokenRhythm 网关接入报告
 
 **日期**: 2026-11-23  
-**项目**: EnhancedGatewaysPlus (`E:\mayuh\AI\EnhancedGatewaysPlus`)
+**项目**: EnhancedGatewaysPlus (`E:\<USER>\AI\EnhancedGatewaysPlus`)
 
 ---
 

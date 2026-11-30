@@ -4,12 +4,12 @@ rem ============================================================
 rem  LFM3-Omni-2B local server (llama.cpp CUDA build)
 rem  OpenAI-compatible endpoint : http://127.0.0.1:5894/v1
 rem  Model alias                : lfm3-omni-2b
-rem  Weights                    : E:\mayuh\AI\Models\LFM3-Omni-2B
+rem  Weights                    : E:\<USER>\AI\Models\LFM3-Omni-2B
 rem ============================================================
 
-set "CUDA=E:\mayuh\AI\CUDA\v12.6"
-set "LLAMA=E:\mayuh\AI\llama.cpp\build-cuda\bin"
-set "MODELS=E:\mayuh\AI\Models\LFM3-Omni-2B"
+set "CUDA=E:\<USER>\AI\CUDA\v12.6"
+set "LLAMA=E:\<USER>\AI\llama.cpp\build-cuda\bin"
+set "MODELS=E:\<USER>\AI\Models\LFM3-Omni-2B"
 set "MODEL=%MODELS%\LFM3-Omni-2B-Q4_K_M.gguf"
 set "MMPROJ=%MODELS%\mmproj-LFM3-Omni-2B-Q4_K_M.gguf"
 rem Port: honour LFM3_PORT from the parent launcher, else default 5894

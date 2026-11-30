@@ -2,7 +2,7 @@
 """P16 streak 递进冷却 — 单元自测 (不启动服务器, 只测纯内存计数逻辑)。
 
 运行:
-    cd E:/mayuh/AI/EnhancedGatewaysPlus/llm
+    cd E:/<USER>/AI/EnhancedGatewaysPlus/llm
     python ../tests/test_p16_streaks.py
 """
 import os

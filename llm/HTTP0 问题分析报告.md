@@ -147,7 +147,7 @@ $env:HTTPS_PROXY=""
 ```
 
 #### 优先级 P1: 应用方案 A (禁用代理)
-编辑文件:`E:\mayuh\AI\Enhanced Gateways\llm\free_llm_gateway.py`
+编辑文件:`E:\<USER>\AI\Enhanced Gateways\llm\free_llm_gateway.py`
 
 定位到 `_http_post_json_raw`函数 (~第 629 行),修改如下:
 
