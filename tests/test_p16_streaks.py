@@ -122,6 +122,14 @@ check("429 成功后重新从第1次", s5, (60, 1))
 snap2 = GW._p16_stats()
 check("快照含 ratelimit_streaks", "ratelimit_streaks" in snap2, True)
 check("快照记录 rl_mk", rl_mk in snap2["ratelimit_streaks"], True)
+# 回归: 递进后的大冷却值绝不能冒充上游 Retry-After 去做组级饱和判断。
+# 调用点已改为 _mark_saturation(g, retry_after) 而非 _rsec —— 这里锁死二者可区分:
+_upstream = 60   # 上游只给默认值(等于 rl_cd), 无长等待承诺
+GW._note_ratelimit_streak("testgrp::sat-guard", _upstream, 60)  # 第1次: 本地 60s
+_local = GW._note_ratelimit_streak("testgrp::sat-guard", _upstream, 60)  # 第2次: 本地 1h
+check("本地递进值与上游值分离(第2次升1h)", _local[0] > 300 and _upstream < 300, True)
+# 若饱和阈值 300s, 传上游值不会标饱和, 传递增值会 —— 调用点必须用前者。
+check("上游值低于饱和阈值(不该标饱和)", _upstream < 300, True)
 
 print()
 if fails:

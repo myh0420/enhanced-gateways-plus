@@ -2369,7 +2369,9 @@ def _handle_chat_raw(payload, handler=None):
                     if LOG:
                         LOG.info("using Retry-After=%ds for %s", retry_after, mk)
                 CD.set(mk, _rsec, f"429/quota (HTTP {status}) x{_rn} -> cool {_rsec}s")
-                _mark_saturation(g, _rsec, saturated_groups)
+                # 饱和判断必须用上游原始 Retry-After, 不能用本地递增值冒充:
+                # 本地递进只是"我们少撞这个成员", 不代表上游配额耗尽、同组兄弟也没用。
+                _mark_saturation(g, retry_after, saturated_groups)
                 attempts_log.append((mk, f"rate-limited HTTP{status}", body))
             elif is_server_error(status, body):
                 if KEY_STATS:
@@ -2669,7 +2671,8 @@ def _handle_chat_raw(payload, handler=None):
                 if LOG:
                     LOG.info("using Retry-After=%ds for %s", retry_after, mk)
             CD.set(mk, _rsec, f"429/quota (HTTP {status}) x{_rn} -> cool {_rsec}s")
-            _mark_saturation(g, _rsec, saturated_groups)
+            # 同主循环: 饱和判断用上游原始值, 本地递进不能冒充配额耗尽
+            _mark_saturation(g, retry_after, saturated_groups)
             attempts_log.append((mk, f"rate-limited HTTP{status}", body))
             continue
         if is_server_error(status, body):
