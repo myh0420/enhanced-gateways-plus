@@ -97,6 +97,33 @@ check("关闭开关则原值", N.estimate_need(big_small, 16192, enabled=False),
 check("无 max_tokens 返回 0", N.estimate_need(big_small, 0), 0)
 
 print()
+print("=== 8. P17: 429 递进冷却 (上游 Retry-After 优先) ===")
+rl_mk = "testgrp::ratelimit-model"
+# 上游给了明确 Retry-After: 一律尊重, 计数仍记但不叠加递进
+r1 = GW._note_ratelimit_streak(rl_mk, 90, 60)
+check("429 上游 Retry-After 优先", r1, (90, 1))
+r2 = GW._note_ratelimit_streak(rl_mk, 90, 60)
+check("429 上游值连续给也优先", r2, (90, 2))
+# 走本地默认冷却时递进: 60s -> 1h -> 24h 封顶
+rl_mk2 = "testgrp::ratelimit-local"
+s1 = GW._note_ratelimit_streak(rl_mk2, 60, 60)   # upstream==default => 本地
+s2 = GW._note_ratelimit_streak(rl_mk2, 60, 60)
+s3 = GW._note_ratelimit_streak(rl_mk2, 60, 60)
+s4 = GW._note_ratelimit_streak(rl_mk2, 60, 60)
+check("429 本地第1次", s1, (60, 1))
+check("429 本地第2次", s2, (3600, 2))
+check("429 本地第3次 24h", s3, (86400, 3))
+check("429 本地第4次封顶", s4, (86400, 4))
+# 成功清零
+GW._clear_failure_streaks(rl_mk2)
+s5 = GW._note_ratelimit_streak(rl_mk2, 60, 60)
+check("429 成功后重新从第1次", s5, (60, 1))
+# 快照暴露
+snap2 = GW._p16_stats()
+check("快照含 ratelimit_streaks", "ratelimit_streaks" in snap2, True)
+check("快照记录 rl_mk", rl_mk in snap2["ratelimit_streaks"], True)
+
+print()
 if fails:
     print("FAILED %d:" % len(fails), fails)
     sys.exit(1)

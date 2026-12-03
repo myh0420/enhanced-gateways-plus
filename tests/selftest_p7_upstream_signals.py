@@ -335,8 +335,10 @@ def test_timeout_cooldown():
         G.LOG = None
         G._handle_chat_raw({"model": "auto",
                             "messages": [{"role": "user", "content": "hi"}]})
-        cd = [s for s in G.CD.sets if "5xx/network" in s[2]]
-        check("I1 读超时冷却用 timeout=120s 而非 30s",
+        # P16 起超时改走 _note_timeout_streak 递进冷却, 标记串为
+        # "timeout HTTP0 xN -> cool Ns": 首次应取配置的 timeout=120s, 而非 server_error=30s。
+        cd = [s for s in G.CD.sets if "timeout HTTP0" in s[2]]
+        check("I1 读超时首次冷却用 timeout=120s 而非 30s (P16 递进)",
               bool(cd) and cd[0][1] == 120, "cd=%s" % (cd,))
     finally:
         (G.CFG, G.build_candidates, G.post_chat, G.CD, G.KEY_STATS, G.ACT, G.LOG) = old

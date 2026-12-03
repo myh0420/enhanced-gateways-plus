@@ -56,6 +56,7 @@ echo.
 echo ================================================================
 echo   Sync available models for all gateway groups
 echo   Step 1: auto_discover on llm / image / video / tts
+echo   Step 1.5: hot-reload config on listening gateways
 echo   Step 2: LLM /admin/sync on port %EG_LLM_PORT%
 echo ================================================================
 echo.
@@ -71,6 +72,15 @@ goto :after_discover
 :skip_discover
 echo [WARN] shared\auto_discover.py not found - skip step 1.
 :after_discover
+
+rem ---- Step 1.5: hot-reload config so auto_discover changes take effect NOW ----
+rem  NOTE: only llm/image/video expose /admin/settings reload_config; tts needs restart.
+rem  Reload clears in-memory cooldown/streak counters - acceptable during an explicit sync.
+echo.
+echo ---- [Step 1.5] hot-reload config on listening gateways ----
+call :reload llm  %EG_LLM_PORT%
+call :reload image %EG_IMAGE_PORT%
+call :reload video %EG_VIDEO_PORT%
 
 echo.
 rem ---- Step 2: LLM /admin/sync (only if gateway is listening) ----
@@ -107,15 +117,17 @@ echo.
 echo ================================================================
 if "%SYNC_STATE%"=="FAIL" (
   echo [FAILED] Step 2 had errors - see messages above.
-  echo  * auto_discover config changes take effect on next gateway start.
-  echo  * LLM model members are hot-applied immediately.
+  echo  * auto_discover config was hot-reloaded on llm/image/video ^(if listening^).
+  echo  * TTS config changes still need a gateway restart.
 ) else if "%SYNC_STATE%"=="SKIP" (
   echo [DONE] Step 1 finished; Step 2 skipped ^(gateway not listening^).
-  echo  * auto_discover config changes take effect on next gateway start.
+  echo  * auto_discover config was hot-reloaded on llm/image/video ^(if listening^).
+  echo  * TTS config changes still need a gateway restart.
 ) else (
   echo [OK] Sync finished.
-  echo  * auto_discover config changes take effect on next gateway start.
+  echo  * auto_discover config was hot-reloaded on llm/image/video ^(if listening^).
   echo  * LLM model members are hot-applied immediately.
+  echo  * TTS config changes still need a gateway restart.
 )
 echo ================================================================
 echo Press any key to close...
@@ -128,4 +140,25 @@ if not exist "%ROOT%shared\auto_discover.py" goto :eof
 echo [i] auto_discover: %~1 ...
 "%PY%" "%ROOT%shared\auto_discover.py" --gateway "%ROOT%%~1"
 if errorlevel 1 echo [WARN] auto_discover %~1 returned error.
+goto :eof
+
+rem ---- subroutine: POST /admin/settings reload_config to a listening gateway ----
+rem  args: %1=component name (also used as label), %2=port
+rem  Silent success; any failure is a WARN only - never aborts the sync chain.
+:reload
+set "RL_PORT=%~2"
+set "RL_LISTEN="
+for /f "tokens=*" %%a in ('netstat -ano 2^>nul ^| findstr ":%RL_PORT%" ^| findstr "LISTENING"') do set "RL_LISTEN=1"
+if not defined RL_LISTEN (
+  echo [SKIP] reload %~1: not listening on %RL_PORT%.
+  goto :eof
+)
+curl -s --noproxy "*" --max-time 20 -X POST "http://127.0.0.1:%RL_PORT%/admin/settings" -H "Content-Type: application/json" -d "{\"reload_config\":true}" -o "%TEMP%\eg_reload_%RL_PORT%.json"
+if errorlevel 1 (
+  echo [WARN] reload %~1 failed ^(curl error^). Restart gateway if config looks stale.
+  goto :eof
+)
+"%PY%" -c "import json,sys; d=json.load(open(sys.argv[1],encoding='utf-8')); print('[i] reload %s: ok=%s reloaded=%s' % (sys.argv[2], d.get('ok'), d.get('reloaded')))" "%TEMP%\eg_reload_%RL_PORT%.json" "%~1" 2>nul
+if errorlevel 1 echo [WARN] reload %~1: unreadable response. Restart gateway if config looks stale.
+del "%TEMP%\eg_reload_%RL_PORT%.json" >nul 2>&1
 goto :eof

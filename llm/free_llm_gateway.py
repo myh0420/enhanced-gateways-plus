@@ -949,16 +949,6 @@ def post_chat(url, headers, payload, timeout, mk=None):
     return status, body, extra
 
 
-def get_retry_after(headers, default_sec):
-    """从响应头提取 Retry-After, 单位秒. 无则返回 default_sec."""
-    ra = headers.get("Retry-After")
-    if ra is None:
-        return default_sec
-    try:
-        return max(1, int(ra))
-    except (ValueError, TypeError):
-        return default_sec
-
 def is_model_not_found(status, body):
     """上游报固定 model_not_found 说明配置错误, 不应再冷却重试(永久失败)."""
     if status not in (400, 500, 503):
@@ -1164,6 +1154,9 @@ _TIMEOUT_STREAK = {}
 _TIMEOUT_LOCK = threading.Lock()
 _UNKNOWN_STREAK = {}
 _UNKNOWN_LOCK = threading.Lock()
+# P17: 429 连续计数. 上游明确给了 Retry-After 时尊重上游, 只在走本地默认冷却时递进。
+_RL_STREAK = {}
+_RL_LOCK = threading.Lock()
 
 
 def _err_signature(status, body):
@@ -1235,6 +1228,34 @@ def se_cd_default():
         return 30
 
 
+def _note_ratelimit_streak(mk, upstream_sec, default_sec):
+    """记一次 429, 返回 (本次冷却秒, 连续第几次)。
+
+    上游明确给了 Retry-After (upstream_sec != default_sec) 时直接采用上游值——
+    那是配额恢复的精确时间, 本地递进没有理由覆盖它; 但仍记计数, 便于诊断。
+    只有走本地默认冷却才递进: default -> 1h -> 24h 封顶, 30 分钟未再犯清零。
+    """
+    try:
+        upstream_sec = int(upstream_sec)
+        default_sec = int(default_sec)
+    except (TypeError, ValueError):
+        upstream_sec, default_sec = 0, 60
+    now = time.time()
+    with _RL_LOCK:
+        n, ts = _RL_STREAK.get(mk, (0, 0))
+        if now - ts > 1800:
+            n = 0
+        n += 1
+        _RL_STREAK[mk] = (n, now)
+    if upstream_sec != default_sec and upstream_sec > 0:
+        return upstream_sec, n
+    if n <= 1:
+        return default_sec, n
+    if n <= 2:
+        return 3600, n
+    return 86400, n
+
+
 def _clear_failure_streaks(mk):
     """成功时清掉该成员两类失败连续计数(上游已恢复, 别再按历史惩罚)。"""
     with _TIMEOUT_LOCK:
@@ -1243,11 +1264,14 @@ def _clear_failure_streaks(mk):
         for k in list(_UNKNOWN_STREAK):
             if k.startswith(mk + "::"):
                 _UNKNOWN_STREAK.pop(k, None)
+    # P17: 429 计数同样在成功时清零
+    with _RL_LOCK:
+        _RL_STREAK.pop(mk, None)
 
 
 def _p16_stats():
     now = time.time()
-    out = {"timeout_streaks": {}, "unknown_streaks": {}}
+    out = {"timeout_streaks": {}, "unknown_streaks": {}, "ratelimit_streaks": {}}
     with _TIMEOUT_LOCK:
         for k, (n, ts) in _TIMEOUT_STREAK.items():
             if now - ts <= 3600:
@@ -1256,6 +1280,10 @@ def _p16_stats():
         for k, (n, ts) in _UNKNOWN_STREAK.items():
             if now - ts <= 3600:
                 out["unknown_streaks"][k] = {"count": n, "age_sec": int(now - ts)}
+    with _RL_LOCK:
+        for k, (n, ts) in _RL_STREAK.items():
+            if now - ts <= 3600:
+                out["ratelimit_streaks"][k] = {"count": n, "age_sec": int(now - ts)}
     return out
 
 
@@ -2335,11 +2363,13 @@ def _handle_chat_raw(payload, handler=None):
                 # "retry in 1800s" / "every 30 min" 这类文案, 否则只冷却默认时长,
                 # 免费池会在窗口期内被反复撞 (每次都是一次必然失败的等待)。
                 retry_after = gw_core.get_retry_after(resp_headers, rl_cd, body)
+                # P17: 上游 Retry-After 优先; 只有走本地默认冷却时才按连续次数递进
+                _rsec, _rn = _note_ratelimit_streak(mk, retry_after, rl_cd)
                 if retry_after != rl_cd:
                     if LOG:
                         LOG.info("using Retry-After=%ds for %s", retry_after, mk)
-                CD.set(mk, retry_after, f"429/quota (HTTP {status})")
-                _mark_saturation(g, retry_after, saturated_groups)
+                CD.set(mk, _rsec, f"429/quota (HTTP {status}) x{_rn} -> cool {_rsec}s")
+                _mark_saturation(g, _rsec, saturated_groups)
                 attempts_log.append((mk, f"rate-limited HTTP{status}", body))
             elif is_server_error(status, body):
                 if KEY_STATS:
@@ -2632,13 +2662,14 @@ def _handle_chat_raw(payload, handler=None):
             if KEY_STATS:
                 KEY_STATS.record_failure(mk, "rate_limited")
             ratelimited_groups.add(g["name"])
-            # P2-7: 动态冷却时长 - Retry-After 头优先, 其次解析响应体里的 "N秒后重试"
+            # P2-7 + P17: Retry-After 头优先, 否则本地默认冷却按连续次数递进
             retry_after = gw_core.get_retry_after(resp_headers, rl_cd, body)
+            _rsec, _rn = _note_ratelimit_streak(mk, retry_after, rl_cd)
             if retry_after != rl_cd:
                 if LOG:
                     LOG.info("using Retry-After=%ds for %s", retry_after, mk)
-            CD.set(mk, retry_after, f"429/quota (HTTP {status})")
-            _mark_saturation(g, retry_after, saturated_groups)
+            CD.set(mk, _rsec, f"429/quota (HTTP {status}) x{_rn} -> cool {_rsec}s")
+            _mark_saturation(g, _rsec, saturated_groups)
             attempts_log.append((mk, f"rate-limited HTTP{status}", body))
             continue
         if is_server_error(status, body):
@@ -3149,9 +3180,10 @@ class Handler(BaseHTTPRequestHandler):
                 elif is_rate_limited(e.code, parsed):
                     if KEY_STATS:
                         KEY_STATS.record_failure(mk, "rate_limited")
-                    # P2-7: 动态冷却 - Retry-After 头优先, 其次解析响应体
+                    # P2-7 + P17: Retry-After 优先; 本地默认冷却时按连续次数递进
                     ra = gw_core.get_retry_after(dict(e.headers), rl_cd, parsed)
-                    CD.set(mk, ra, f"429 HTTP{e.code}")
+                    _rsec, _rn = _note_ratelimit_streak(mk, ra, rl_cd)
+                    CD.set(mk, _rsec, f"429 HTTP{e.code} x{_rn} -> cool {_rsec}s")
                 elif is_model_not_found(e.code, parsed):
                     if KEY_STATS:
                         KEY_STATS.record_failure(mk, "model_not_found")
