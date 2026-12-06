@@ -578,6 +578,350 @@ def pack_img2img(payload, img2img_cfg):
     return field, None, val
 
 
+# ---------------------------------------------------------------- 单成员单次尝试
+# 2026-12-07 重构 (方案第 15 条):
+# 原来「成员筛选 -> 发请求 -> 判成功 -> 落盘 -> 失败归类」这套逻辑在 handle_image
+# 里被复制了两份 —— 首轮遍历一份、预算内重试轮一份, 合计约 400 行。两份已经漂移出
+# 真 bug, 而不是单纯的重复:
+#   · 重试轮成功分支里 `saved` 从未定义 (只在首轮 200 分支内创建) -> NameError 被
+#     外层 except 捕获 -> 上游明明出图成功却被记成 "exception" 并冷却 30 秒, 图丢了;
+#   · 重试 GET 成功时 local_url 被拼成 tuple -> 回给调用方的是个数组;
+#   · 重试 GET 失败走完归类后又执行一次归类+追加 -> 同一次失败在 attempts 里出现两条;
+#   · GET 失败分支 KEY_STATS 记了两次。
+# 现在收敛成: 一个成员 = 一次 _attempt_member() 调用, 返回结构化结果, 两条路径共用。
+
+def _local_file_url(fname):
+    return "http://%s:%s/files/%s" % (CFG.get("host", "127.0.0.1"),
+                                      CFG.get("port", 8798), fname)
+
+
+def _member_target(g, m):
+    """成员 -> (组名, 成员键, base_url, endpoint, 上游形态, 请求头)"""
+    gname = g.get("name")
+    mk = gw_core.member_key(gname, m["model"], m.get("_key_id"))
+    base = (g.get("base_url") or "").rstrip("/")
+    shape = m.get("kind") or g.get("kind") or "openai"
+    ep = m.get("endpoint") or g.get("endpoint")
+    if not ep:
+        # comfyui 形态的默认端点是 SD WebUI 的 text2img, 不是 OpenAI 的 generations
+        ep = "/sdapi/v1/text2img" if shape == "comfyui" else "/images/generations"
+    if not ep.startswith("/"):
+        ep = "/" + ep
+    headers = {"Content-Type": "application/json"}
+    if m.get("_key"):
+        headers["Authorization"] = "Bearer %s" % m["_key"]
+    for k, v in (g.get("extra_headers") or {}).items():
+        headers[k] = v
+    return gname, mk, base, ep, shape, headers
+
+
+def _cd_reason(kind, status):
+    return {
+        "auth_error": "auth %s",
+        "queue_full": "queue full %s",
+        "rate_limited": "rate limited %s",
+        "model_not_found": "model not found %s",
+        "server_error": "server error %s",
+        "invalid_request": "client error %s",
+    }.get(kind, "http %s") % status
+
+
+def _classify_failure(status, body, headers, cds):
+    """上游失败归类 -> (kind, 冷却秒数, 响应片段)。首轮与重试轮共用, 避免两套判断漂移。"""
+    snippet = (body or "")[:300]
+    if gw_core.is_auth_error(status, body):
+        return "auth_error", cds["auth"], snippet
+    if gw_core.is_queue_full(status, body):
+        return "queue_full", cds["queue_full"], snippet
+    if gw_core.is_rate_limited(status, body):
+        return "rate_limited", gw_core.get_retry_after(headers, cds["rl"], body), snippet
+    if gw_core.is_model_not_found(status, body):
+        return "model_not_found", 1800, snippet
+    if gw_core.is_server_error(status):
+        return "server_error", cds["se"], snippet
+    if 400 <= status < 500:
+        return "invalid_request", cds["bad"], snippet
+    return "network_error", cds["se"], snippet
+
+
+def _build_comfyui_body(m, g, ctx):
+    """ComfyUI / SD-WebUI 的请求体 (低显存默认值: 512x512, steps=15)"""
+    payload = ctx["payload"]
+    comfy_cfg = g.get("comfyui_config", m.get("comfyui_config", {}))
+    fwd = {
+        "prompt": ctx["prompt"],
+        "negative_prompt": payload.get("negative_prompt") or comfy_cfg.get("negative_prompt") or "",
+        "width": payload.get("width") or comfy_cfg.get("width") or 512,
+        "height": payload.get("height") or comfy_cfg.get("height") or 512,
+        "steps": payload.get("steps") or comfy_cfg.get("steps") or 15,
+        "sampler_name": comfy_cfg.get("sampler_name") or "Euler a",
+        "scheduler": comfy_cfg.get("scheduler") or "normal",
+        "cfg_scale": payload.get("cfg_scale") or comfy_cfg.get("cfg_scale") or 7.0,
+        "seed": payload.get("seed") or -1,
+        "batch_size": ctx["n"],
+        "n_iter": 1,
+    }
+    for k in ("override_settings", "alwayson_scripts"):
+        if comfy_cfg.get(k) is not None:
+            fwd[k] = comfy_cfg[k]
+    # img2img: 透传 image/strength, 让适配层切到 LoadImage 路径。
+    # A1111/SwinIO 用 "image" (base64 或 data URL) 与 "strength" (0..1 去噪强度)。
+    # 多参考图不是 A1111 的标准字段, 这里只传第一张, 由适配层自行决定怎么用。
+    for _k in ("image", "strength"):
+        if payload.get(_k) is not None:
+            fwd[_k] = payload.get(_k)
+    return fwd
+
+
+def _build_openai_body(m, g, ctx):
+    """OpenAI 风格请求体: 用户传参优先, 补默认/组级/成员级, 最后剔除上游不认的字段。
+    可能抛 ImageResolveError (参考图解析失败), 由调用方转成 400。"""
+    payload = ctx["payload"]
+    fwd = {"model": m["model"], "prompt": ctx["prompt"], "n": ctx["n"]}
+    if m.get("supports_size", True):
+        fwd["size"] = ctx["size"]
+    if ctx["response_format"] and m.get("supports_response_format", False):
+        fwd["response_format"] = ctx["response_format"]
+
+    img2img_cfg = g.get("img2img")
+    img2img_applied = False
+    if img2img_cfg:
+        # 该组有自定义图生图契约 (如 Agnes: extra_body.image 数组)
+        res = pack_img2img(payload, img2img_cfg)
+        if res:
+            fld, leaf, val = res
+            if leaf:
+                fwd.setdefault(fld, {})[leaf] = val
+            else:
+                fwd[fld] = val
+            img2img_applied = True
+    # 图生图专属字段只在真带了参考图时才发
+    fwd.update(_extra_params_for(payload, img2img_applied, packed=bool(img2img_cfg)))
+    for k, v in (g.get("default_params") or {}).items():
+        fwd.setdefault(k, v)
+    fwd = gw_core.apply_request_overrides(fwd, m)   # 成员级参数覆写
+    _prepare_neg_for_member(fwd, g, m)              # 上游不认的负向提示词在发送前剔除
+    _drop_declared_params(fwd, g, m)                # 组/成员声明的 drop_params
+    return fwd
+
+
+def _save_items(items, ctx, abbr):
+    """把上游返回的 data[] 全部落盘, 返回 saved[] (单张失败不影响其它张)"""
+    saved = []
+    for it in items:
+        ok, path, fname = save_image(it.get("url") or "", it.get("b64_json") or "",
+                                     ctx["prompt"], ctx["outdir"], abbr)
+        saved.append({"ok": ok, "url": it.get("url") or "",
+                      "local_path": path if ok else "",
+                      "file": fname if ok else "",
+                      "local_url": _local_file_url(fname) if ok else "",
+                      "error": "" if ok else path})
+    return saved
+
+
+def _ok_fail(mk, err, ctx, cost=0, detail=""):
+    """上游 200 但内容不可用 (坏 JSON / 空 data / 落盘全失败): 短冷却, 不算"上游忙"。"""
+    return {"attempt": {"member": mk, "status": 200, "error": err, "cost": cost,
+                        "detail": detail, "transient": False},
+            "cd": (ctx["cds"]["se"], err)}
+
+
+def _succeed(m, gname, mk, abbr, data, saved, cost, ctx, detail):
+    if KEY_STATS:
+        KEY_STATS.record(mk, "ok")
+    _post_success_cooldown(ctx["_g"], mk)
+    log("OK via %s (%.2fs) -> %s", mk, cost, detail)
+    if ctx["aid"]:
+        ACT.relabel(ctx["aid"], "[%s] %s" % (abbr, m["model"]))
+        ACT.finish(ctx["aid"], "success", served_by=mk, http_status=200)
+    return {"resp": {
+        "created": data.get("created", int(time.time())),
+        "data": data.get("data") or [{"url": s["local_url"]} for s in saved if s["ok"]],
+        "saved": saved,
+    }, "via": {"via": mk, "group": gname, "model": m["model"], "cost_sec": cost},
+        "cost": cost}
+
+
+def _ok_openai(m, gname, mk, body, cost, ctx):
+    abbr = gw_core.model_abbr(m)
+    try:
+        data = json.loads(body)
+    except Exception:
+        return _ok_fail(mk, "invalid json", ctx, cost)
+    items = data.get("data") or []
+    if not items:
+        return _ok_fail(mk, "empty data", ctx, cost)
+    saved = _save_items(items, ctx, abbr)
+    if not any(s["ok"] for s in saved):
+        return _ok_fail(mk, "all saves failed", ctx, cost, str(saved)[:300])
+    first = next((s["local_path"] for s in saved if s["ok"]), "")
+    return _succeed(m, gname, mk, abbr, data, saved, cost, ctx, first)
+
+
+def _ok_comfyui(m, gname, mk, body, cost, ctx):
+    abbr = gw_core.model_abbr(m)
+    try:
+        data = json.loads(body)
+    except Exception:
+        return _ok_fail(mk, "invalid json", ctx, cost)
+    images_b64 = data.get("images") or []
+    if not images_b64:
+        return _ok_fail(mk, "empty images", ctx, cost)
+    saved = []
+    for b64 in images_b64:
+        ok, path, fname = save_image("", b64, ctx["prompt"], ctx["outdir"], abbr)
+        saved.append({"ok": ok, "url": "",
+                      "local_path": path if ok else "",
+                      "file": fname if ok else "",
+                      "local_url": _local_file_url(fname) if ok else "",
+                      "error": "" if ok else str(path)[:300]})
+    if not any(s["ok"] for s in saved):
+        return _ok_fail(mk, "all saves failed", ctx, cost, str(saved)[:300])
+    ok_saved = [s for s in saved if s["ok"]]
+    return _succeed(m, gname, mk, abbr,
+                    {"data": [{"url": s["local_url"]} for s in ok_saved]},
+                    saved, cost, ctx, "%d image(s)" % len(ok_saved))
+
+
+def _ok_binary(m, gname, mk, raw, cost, ctx):
+    abbr = gw_core.model_abbr(m)
+    ok, path, fname = save_bytes(raw, ctx["prompt"], ctx["outdir"], abbr)
+    if not ok:
+        return _ok_fail(mk, "save failed", ctx, cost, str(path)[:300])
+    local_url = _local_file_url(fname)
+    return _succeed(m, gname, mk, abbr,
+                    {"data": [{"url": local_url}]},
+                    [{"ok": True, "url": "", "local_path": path, "file": fname,
+                      "local_url": local_url, "error": ""}],
+                    cost, ctx, path)
+
+
+def _attempt_member(m, ctx):
+    """
+    对一个候选成员做一次尝试 (含发送前筛选 / 发送 / 判成功 / 落盘 / 失败归类)。
+    返回 dict:
+      sent     是否真的发出了上游请求 (用于 tried 计数)
+      attempt  记入 attempts 的一条; 未发请求时是 cooldown / size_exceeds / novai_quota
+      resp     成功时的响应体 (不含 _gateway.attempts, 由调用方补)
+      fatal    (status, body) 需立刻原样返回调用方的硬错误 (参考图解析失败)
+    """
+    g = m["_group"]
+    cds = ctx["cds"]
+    out = {"sent": False, "attempt": None, "resp": None, "fatal": None}
+    gname, mk, base, ep, shape, headers = _member_target(g, m)
+
+    if not CD.available(mk):
+        out["attempt"] = {"member": mk, "status": "cooldown",
+                          "retry_in": round(CD.remaining(mk)),
+                          "reason": CD.reason.get(mk, "")}
+        return out
+
+    # 请求分辨率超出模型 max_pixels 则跳过, 不发请求
+    mp = int(m.get("max_pixels", 0) or 0)
+    if mp > 0 and ctx["req_px"] > mp:
+        out["attempt"] = {"member": mk, "status": "size_exceeds",
+                          "error": "request %dx%d (%d px) exceeds model max_pixels %d"
+                                   % (ctx["req_w"], ctx["req_h"], ctx["req_px"], mp),
+                          "transient": False}
+        return out
+
+    # NovAI 图片组与文本共享每日 10 次: 每个请求 (每轮重试) 只预扣一次
+    if gname == "novai-image" and not ctx["state"].get("novai"):
+        ctx["state"]["novai"] = True
+        okq, qmsg, _u, _l = NOVAI.reserve("text_image")
+        if not okq:
+            out["attempt"] = {"member": mk, "status": "novai_quota",
+                              "error": qmsg, "transient": False}
+            CD.set(mk, 1800, "novai daily quota exhausted")
+            return out
+
+    out["sent"] = True
+    if ctx["aid"]:
+        label = {"get_binary": " (GET 二进制流)", "comfyui": " (ComfyUI)"}.get(shape, "")
+        ACT.step(ctx["aid"], "%s%s%s" % ("重试 " if ctx.get("retry") else "尝试 ", mk, label),
+                 status="attempt")
+
+    ctx["_g"] = g
+    started = time.time()
+    try:
+        if shape == "get_binary":
+            url = _build_get_url(base, ep, m, g, ctx["payload"], ctx["prompt"],
+                                 ctx["size"], ctx["n"])
+            log("%sGET %s", "retry " if ctx.get("retry") else "", url)
+            with _group_lock(gname):
+                status, raw, rh = gw_core.http_get_binary(url, headers, timeout=ctx["timeout"])
+            cost = round(time.time() - started, 2)
+            body = raw.decode("utf-8", "replace") \
+                if isinstance(raw, (bytes, bytearray)) else str(raw)
+            if status == 200 and raw:
+                got = _ok_binary(m, gname, mk, bytes(raw), cost, ctx)
+            else:
+                got = None
+        elif shape == "comfyui":
+            url = base + ep
+            fwd = _build_comfyui_body(m, g, ctx)
+            log("%sPOST %s (ComfyUI)", "retry " if ctx.get("retry") else "", url)
+            with _group_lock(gname):
+                status, body, rh = gw_core.http_post_json(url, headers, fwd,
+                                                          timeout=ctx["timeout"])
+            cost = round(time.time() - started, 2)
+            got = _ok_comfyui(m, gname, mk, body, cost, ctx) if status == 200 else None
+        else:
+            url = base + ep
+            try:
+                fwd = _build_openai_body(m, g, ctx)
+            except ImageResolveError as e:
+                out["fatal"] = (400, {"error": {"message": "参考图解析失败: " + str(e),
+                                                "type": "invalid_request_error"}})
+                return out
+            log("%sPOST %s", "retry " if ctx.get("retry") else "", url)
+            with _group_lock(gname):
+                status, body, rh = gw_core.http_post_json(url, headers, fwd,
+                                                          timeout=ctx["timeout"])
+            cost = round(time.time() - started, 2)
+            got = _ok_openai(m, gname, mk, body, cost, ctx) if status == 200 else None
+    except Exception as e:
+        cost = round(time.time() - started, 2)
+        if LOG:
+            LOG.warning("上游异常 %s: %s", mk, e)
+        if ctx["aid"]:
+            ACT.step(ctx["aid"], "异常 %s" % mk, status="attempt")
+        CD.set(mk, cds["se"], "exception")
+        if KEY_STATS:
+            KEY_STATS.record(mk, "network_error")
+        out["attempt"] = {"member": mk, "status": 0, "error": "exception",
+                          "cost": cost, "detail": str(e)[:300], "transient": True}
+        return out
+
+    if got and got.get("resp") is not None:
+        out["resp"] = got["resp"]
+        out["via"] = got["via"]
+        return out
+    if got and got.get("attempt"):
+        # 200 但内容不可用
+        out["attempt"] = got["attempt"]
+        cd_sec, reason = got["cd"]
+        CD.set(mk, cd_sec, reason)
+        return out
+
+    # ---- 失败分类 ----
+    kind, cd_sec, snippet = _classify_failure(status, body, rh, cds)
+    CD.set(mk, cd_sec, _cd_reason(kind, status))
+    if KEY_STATS:
+        KEY_STATS.record(mk, kind)
+    if LOG:
+        LOG.warning("FAIL %s (%s, %s, %.2fs): %s", mk, kind, status, cost, snippet)
+    # transient: 本次失败是否属于「暂时忙」(限流/队列满/5xx/网络抖动)。
+    # 全部失败时据此区分 503(稍后重试) 与 429(真不可用)。
+    out["attempt"] = {"member": mk, "status": status, "error": kind,
+                      "kind": kind, "http_status": status,
+                      "cost": cost, "detail": snippet,
+                      "retry_in": round(cd_sec) if cd_sec else None,
+                      "transient": (kind in TRANSIENT_KINDS
+                                    or (status == 0 and gw_core.is_transient_network(body)))}
+    return out
+
+
 def handle_image(payload):
     """
     一次完整图片生成请求: 跨组轮询 -> 冷却切换 -> 落盘。
@@ -673,362 +1017,33 @@ def handle_image(payload):
     attempts = []
     tried = 0
 
-    novai_charged = [False]  # 单次请求内对 NovAI 只记账一次 (与文本共享 10/天)
-
     # B: 解析请求分辨率像素(用于按模型像素上限筛选)
     req_w, req_h, req_px = gw_core.parse_size_pixels(size)
 
+    # 单次尝试的上下文: 首轮与预算内重试轮共用同一份 (重试轮只改 retry/state 两个键)
+    ctx = {
+        "payload": payload, "prompt": prompt, "size": size, "n": n,
+        "response_format": response_format, "timeout": timeout,
+        "outdir": output_dir, "aid": _aid,
+        "req_w": req_w, "req_h": req_h, "req_px": req_px,
+        "cds": {"rl": rl_cd, "se": se_cd, "auth": auth_cd,
+                "queue_full": qf_cd, "bad": bad_cd},
+        # 单次请求内对 NovAI 只记账一次 (与文本共享 10/天)
+        "state": {"novai": False},
+        "retry": False,
+    }
+
     for m in cands:
-        g = m["_group"]
-        mk = gw_core.member_key(g["name"], m["model"], m.get("_key_id"))
-        if not CD.available(mk):
-            attempts.append({"member": mk,
-                             "status": "cooldown",
-                             "retry_in": round(CD.remaining(mk)),
-                             "reason": CD.reason.get(mk, "")})
-            continue
-
-        # B: 限制维度硬筛 —— 请求分辨率超出模型 max_pixels 则跳过(不发请求)
-        mp = int(m.get("max_pixels", 0) or 0)
-        if mp > 0 and req_px > mp:
-            attempts.append({"member": mk, "status": "size_exceeds",
-                             "error": "request %dx%d (%d px) exceeds model max_pixels %d"
-                                      % (req_w, req_h, req_px, mp), "transient": False})
-            continue
-
-        tried += 1
-        gname = g.get("name")
-        # NovAI 图片组: 与文本共享每日 10 次额度
-        if gname == "novai-image" and not novai_charged[0]:
-            ok, qmsg, _u, _l = NOVAI.reserve("text_image")
-            if not ok:
-                attempts.append({"member": mk, "status": "novai_quota",
-                                 "error": qmsg, "transient": False})
-                CD.set(mk, 1800, "novai daily quota exhausted")
-                continue
-            novai_charged[0] = True
-        base = g.get("base_url", "").rstrip("/")
-        ep = m.get("endpoint") or g.get("endpoint") or "/images/generations"
-        if not ep.startswith("/"):
-            ep = "/" + ep
-
-        headers = {"Content-Type": "application/json"}
-        if m.get("_key"):
-            headers["Authorization"] = f"Bearer {m['_key']}"
-        for k, v in (g.get("extra_headers") or {}).items():
-            headers[k] = v
-
-        # ---- 上游形态分发 ----
-        # openai    : POST JSON -> OpenAI 风格 JSON         (智谱 CogView / Agnes)
-        # get_binary: GET 查询串 -> 裸图片字节流             (Pollinations)
-        # comfyui   : POST JSON -> SD WebUI JSON (b64_json) (ComfyUI/SD-WebUI)
-        kind = m.get("kind") or g.get("kind") or "openai"
-        bin_data = None
-        data, items = {}, []
-
-        if kind == "get_binary":
-            url = _build_get_url(base, ep, m, g, payload, prompt, size, n)
-            log("GET %s", url)
-            if _aid:
-                ACT.step(_aid, "尝试 %s (GET 二进制流)" % mk, status="attempt")
-            started = time.time()
-            with _group_lock(gname):
-                status, raw, resp_headers = gw_core.http_get_binary(
-                    url, headers, timeout=timeout)
-            cost = round(time.time() - started, 2)
-            body = raw.decode("utf-8", "replace") \
-                if isinstance(raw, (bytes, bytearray)) else str(raw)
-            if status == 200 and raw:
-                bin_data = bytes(raw)
-        elif kind == "comfyui":
-            # ComfyUI / SD-WebUI API: POST /sdapi/v1/text2img -> {images:[b64], ...}
-            url = base.rstrip("/") + (ep or "/sdapi/v1/text2img")
-            # 组装 SD WebUI 风格 payload（低显存模式默认值：512x512, steps=15）
-            comfy_cfg = g.get("comfyui_config", m.get("comfyui_config", {}))
-            fwd_comfy = {
-                "prompt": prompt,
-                "negative_prompt": payload.get("negative_prompt") or comfy_cfg.get("negative_prompt") or "",
-                "width": payload.get("width") or comfy_cfg.get("width") or 512,
-                "height": payload.get("height") or comfy_cfg.get("height") or 512,
-                "steps": payload.get("steps") or comfy_cfg.get("steps") or 15,
-                "sampler_name": comfy_cfg.get("sampler_name") or "Euler a",
-                "scheduler": comfy_cfg.get("scheduler") or "normal",
-                "cfg_scale": payload.get("cfg_scale") or comfy_cfg.get("cfg_scale") or 7.0,
-                "seed": payload.get("seed") or -1,
-                "batch_size": n,
-                "n_iter": 1,
-            }
-            # 可选覆写
-            for k in ("override_settings", "alwayson_scripts"):
-                if comfy_cfg.get(k) is not None:
-                    fwd_comfy[k] = comfy_cfg[k]
-            # img2img support: forward image/ref_strength so the adapter can
-            # switch to LoadImage path. A1111/SwinIO uses "image" (base64 or
-            # data URL) and "strength" (0..1 denoise). Multi-ref isn't a
-            # standard A1111 field, so we only pass the first one here; the
-            # adapter itself can decide what to do with it.
-            for _k in ("image", "strength"):
-                _v = payload.get(_k)
-                if _v is not None:
-                    fwd_comfy[_k] = _v
-            if _aid:
-                ACT.step(_aid, "尝试 %s (ComfyUI)" % mk, status="attempt")
-            started = time.time()
-            with _group_lock(gname):
-                status, body, resp_headers = gw_core.http_post_json(
-                    url, headers, fwd_comfy, timeout=timeout)
-            cost = round(time.time() - started, 2)
-        else:
-            url = base + ep
-            # 组装上游 payload: 以用户传参为准, 补默认值
-            fwd = {
-                "model": m["model"],
-                "prompt": prompt,
-                "n": n,
-            }
-            if m.get("supports_size", True):
-                fwd["size"] = size
-            if response_format and m.get("supports_response_format", False):
-                fwd["response_format"] = response_format
-            # 图生图字段处理 (按组契约分支)
-            img2img_cfg = g.get("img2img")
-            img2img_applied = False
-            if img2img_cfg:
-                # 该组有自定义图生图契约 (如 Agnes: extra_body.image 数组)
-                try:
-                    res = pack_img2img(payload, img2img_cfg)
-                except ImageResolveError as e:
-                    return 400, {"error": {"message": "参考图解析失败: " + str(e),
-                                           "type": "invalid_request_error"}}, None
-                if res:
-                    fld, leaf, val = res
-                    if leaf:
-                        fwd.setdefault(fld, {})[leaf] = val
-                    else:
-                        fwd[fld] = val
-                    img2img_applied = True
-            # 可选参数透传: 图生图专属字段只在真带了参考图时才发
-            fwd.update(_extra_params_for(payload, img2img_applied,
-                                       packed=bool(img2img_cfg)))
-            # 组级默认参数
-            for k, v in (g.get("default_params") or {}).items():
-                fwd.setdefault(k, v)
-            # 成员级参数覆写 (适配各家不同的契约)
-            fwd = gw_core.apply_request_overrides(fwd, m)
-            # 上游不支持的参数在发送前剔除 (如 agnes text 队列不认 negative_prompt)
-            _prepare_neg_for_member(fwd, g, m)
-            # 配置级兜底: 组/成员声明的 drop_params
-            _drop_declared_params(fwd, g, m)
-
-            if _aid:
-                ACT.step(_aid, "尝试 %s" % mk, status="attempt")
-            started = time.time()
-            with _group_lock(gname):
-                status, body, resp_headers = gw_core.http_post_json(
-                    url, headers, fwd, timeout=timeout)
-            cost = round(time.time() - started, 2)
-
-        if status == 200:
-            # 实际出图模型缩写 (含同名不同组的区分), 用于文件名与活动标题
-            abbr = gw_core.model_abbr(m)
-            # 二进制上游: 落盘后包装成 OpenAI 风格 JSON, 让客户端无需分支处理
-            if bin_data is not None:
-                ok, path, fname = save_bytes(bin_data, prompt, output_dir, abbr)
-                if not ok:
-                    CD.set(mk, se_cd, "save failed")
-                    attempts.append({"member": mk, "status": status,
-                                     "error": "save failed", "cost": cost,
-                                     "detail": str(path)[:300]})
-                    continue
-                if KEY_STATS:
-                    KEY_STATS.record(mk, "ok")
-                _post_success_cooldown(g, mk)
-                log("OK via %s (%.2fs) -> %s", mk, cost, path)
-                local_url = (f"http://{CFG.get('host', '127.0.0.1')}:"
-                             f"{CFG.get('port', 8798)}/files/{fname}")
-                if _aid:
-                    ACT.relabel(_aid, "[%s] %s" % (abbr, m["model"]))
-                    ACT.finish(_aid, "success", served_by=mk, http_status=200)
-                return 200, {
-                    "created": int(time.time()),
-                    "data": [{"url": local_url}],
-                    "saved": [{
-                        "ok": True, "url": "", "local_path": path,
-                        "file": fname, "local_url": local_url, "error": "",
-                    }],
-                    "_gateway": {
-                        "via": mk, "group": gname, "model": m["model"],
-                        "cost_sec": cost, "attempts": attempts,
-                    },
-                }, mk
-
-            # ComfyUI / SD-WebUI: {images: [b64_str, ...], parameters: {...}}
-            if kind == "comfyui":
-                try:
-                    data = json.loads(body)
-                except Exception:
-                    CD.set(mk, se_cd, "invalid json")
-                    attempts.append({"member": mk, "status": status,
-                                     "error": "invalid json", "cost": cost})
-                    continue
-                images_b64 = data.get("images") or []
-                if not images_b64:
-                    CD.set(mk, se_cd, "empty images")
-                    attempts.append({"member": mk, "status": status,
-                                     "error": "empty images", "cost": cost})
-                    continue
-                # 落盘所有图片（通常 1 张，batch_size > 1 时可能多张）
-                saved = []
-                for b64 in images_b64:
-                    ok, path, fname = save_image("", b64, prompt, output_dir, abbr)
-                    saved.append({
-                        "ok": ok,
-                        "url": "",
-                        "local_path": path if ok else "",
-                        "file": fname if ok else "",
-                        "local_url": (f"http://{CFG.get('host', '127.0.0.')}:" if ok else "") +
-                                     f"{CFG.get('port', 8798)}/files/{fname}" if ok else "",
-                        "error": "" if ok else str(path)[:300],
-                    })
-                if any(s["ok"] for s in saved):
-                    if KEY_STATS:
-                        KEY_STATS.record(mk, "ok")
-                    _post_success_cooldown(g, mk)
-                    log("OK via %s (%.2fs) -> %d image(s)", mk, cost, sum(1 for s in saved if s["ok"]))
-                    if _aid:
-                        ACT.relabel(_aid, "[%s] %s" % (abbr, m["model"]))
-                        ACT.finish(_aid, "success", served_by=mk, http_status=200)
-                    return 200, {
-                        "created": int(time.time()),
-                        "data": [{"url": s["local_url"]} for s in saved if s["ok"]],
-                        "saved": saved,
-                        "_gateway": {
-                            "via": mk, "group": gname, "model": m["model"],
-                            "cost_sec": cost, "attempts": attempts,
-                        },
-                    }, mk
-                else:
-                    CD.set(mk, se_cd, "all saves failed")
-                    attempts.append({"member": mk, "status": status,
-                                     "error": "all saves failed", "cost": cost,
-                                     "detail": str(saved)[:300]})
-                    continue
-
-            try:
-                data = json.loads(body)
-            except Exception:
-                CD.set(mk, se_cd, "invalid json")
-                attempts.append({"member": mk, "status": status,
-                                 "error": "invalid json", "cost": cost})
-                continue
-
-            items = data.get("data") or []
-            if not items:
-                CD.set(mk, se_cd, "empty data")
-                attempts.append({"member": mk, "status": status,
-                                 "error": "empty data", "cost": cost})
-                continue
-
-            # 落盘
-            saved = []
-            for it in items:
-                ok, path, fname = save_image(it.get("url") or "",
-                                             it.get("b64_json") or "",
-                                             prompt, output_dir, abbr)
-                saved.append({
-                    "ok": ok,
-                    "url": it.get("url") or "",
-                    "local_path": path if ok else "",
-                    "file": fname if ok else "",
-                    "local_url": (f"http://{CFG.get('host', '127.0.0.1')}:"
-                                  f"{CFG.get('port', 8798)}/files/{fname}") if ok else "",
-                    "error": "" if ok else path,
-                })
-
-            if KEY_STATS:
-                KEY_STATS.record(mk, "ok")
-            _post_success_cooldown(g, mk)
-            log("OK via %s (%.2fs) -> %s", mk, cost, saved[0].get("local_path", ""))
-
-            if _aid:
-                ACT.relabel(_aid, "[%s] %s" % (abbr, m["model"]))
-                ACT.finish(_aid, "success", served_by=mk, http_status=200)
-            return 200, {
-                "created": data.get("created", int(time.time())),
-                "data": items,
-                "saved": saved,
-                "_gateway": {
-                    "via": mk,
-                    "group": gname,
-                    "model": m["model"],
-                    "cost_sec": cost,
-                    "attempts": attempts,
-                },
-            }, mk
-
-        # ---- 失败分类 ----
-        snippet = (body or "")[:300]
-        cd_sec = se_cd
-        if gw_core.is_auth_error(status, body):
-            if KEY_STATS:
-                KEY_STATS.record(mk, "auth_error")
-            cd_sec = auth_cd
-            CD.set(mk, cd_sec, f"auth {status}")
-            kind = "auth_error"
-        elif gw_core.is_queue_full(status, body):
-            if KEY_STATS:
-                KEY_STATS.record(mk, "queue_full")
-            cd_sec = qf_cd
-            CD.set(mk, cd_sec, f"queue full {status}")
-            kind = "queue_full"
-        elif gw_core.is_rate_limited(status, body):
-            if KEY_STATS:
-                KEY_STATS.record(mk, "rate_limited")
-            cd_sec = gw_core.get_retry_after(resp_headers, rl_cd, body)
-            CD.set(mk, cd_sec, f"rate limited {status}")
-            kind = "rate_limited"
-        elif gw_core.is_model_not_found(status, body):
-            if KEY_STATS:
-                KEY_STATS.record(mk, "model_not_found")
-            cd_sec = 1800
-            CD.set(mk, cd_sec, f"model not found {status}")
-            kind = "model_not_found"
-        elif gw_core.is_server_error(status):
-            if KEY_STATS:
-                KEY_STATS.record(mk, "server_error")
-            cd_sec = se_cd
-            CD.set(mk, cd_sec, f"server error {status}")
-            kind = "server_error"
-        elif 400 <= status < 500:
-            # 4xx 客户端/合同错误 (含 400 "image is not a valid base64"): 非瞬时硬错,
-            # 不应触发故障转移或伪装成网络抖动 -> 直接把真实错误码返回调用方.
-            # 冷却只做短暂降噪, 不能用 1 小时: 否则一个调用方多带个非法字段,
-            # 同组其它正常请求全被 429 挡掉 (历史"假死"就是这条链).
-            if KEY_STATS:
-                KEY_STATS.record(mk, "invalid_request")
-            cd_sec = bad_cd
-            CD.set(mk, cd_sec, f"client error {status}")
-            kind = "invalid_request"
-        else:
-            if KEY_STATS:
-                KEY_STATS.record(mk, "network_error")
-            cd_sec = se_cd
-            CD.set(mk, cd_sec, f"http {status}")
-            kind = "network_error"
-
-        if LOG:
-            LOG.warning("FAIL %s (%s, %s, %.2fs): %s", mk, kind, status, cost, snippet)
-        # transient: 本次失败是否属于「暂时忙」(限流/队列满/5xx/网络抖动)。
-        # 全部失败时据此区分 503(稍后重试) 与 429(真不可用)。
-        attempts.append({"member": mk, "status": status, "error": kind,
-                         "kind": kind, "http_status": status,
-                         "cost": cost, "detail": snippet,
-                         "retry_in": round(cd_sec) if cd_sec else None,
-                         "transient": (
-                             kind in TRANSIENT_KINDS
-                             or (status == 0
-                                 and gw_core.is_transient_network(body))
-                         )})
+        res = _attempt_member(m, ctx)
+        if res["fatal"]:
+            return res["fatal"][0], res["fatal"][1], None
+        if res["sent"]:
+            tried += 1
+        if res["resp"] is not None:
+            res["resp"]["_gateway"] = dict(res["via"], attempts=attempts)
+            return 200, res["resp"], res["via"]["via"]
+        if res["attempt"]:
+            attempts.append(res["attempt"])
 
     # 全部失败时区分语义:
     #   - 全是「队列满/限流/5xx/冷却中」-> 进入内部重试循环 (预算内)
@@ -1069,7 +1084,6 @@ def handle_image(payload):
             interval = min(c["interval"] for c in retry_cfgs.values())
             log("all %d 候选临时失败, 启动预算 %ds 内部重试 (最多 %d 轮, 间隔 %ds)",
                 tried, budget, max_retries_total, interval)
-            last_attempts_count = 0
             attempt_rounds = 0
             deadline = time.monotonic() + budget
             while attempt_rounds < max_retries_total and time.monotonic() < deadline:
@@ -1099,247 +1113,26 @@ def handle_image(payload):
                     cands = cands[rr_off:] + cands[:rr_off]
                 new_tried = 0
                 more_attempts = []
-                novai_charged_local = [False]
+                round_ctx = dict(ctx)
+                round_ctx["retry"] = True
+                # 每轮重试重新判定一次 NovAI 预扣 (上一轮可能已把当天额度用掉)
+                round_ctx["state"] = {"novai": False}
                 for m in cands:
-                    g = m["_group"]
-                    # 2026-12-06 修三处 bug:
-                    # ① 原来 here 用的是主循环泄漏出来的 gname/base —— 上一轮结束时
-                    #    指向最后一个组, 于是并发锁锁错组、GET 地址拼到别组 base_url;
-                    # ② `if m.get("kind") or g.get("kind") == "get_binary"` 运算符优先级错了,
-                    #    只要成员带任何 kind 字段(哪怕 "openai")就进 GET 分支;
-                    # ③ base 残留上一组, 已改为按成员重取。
-                    gname = g.get("name")
-                    gbase = (g.get("base_url") or "").rstrip("/")
-                    kind = m.get("kind") or g.get("kind") or "openai"
-                    mk = gw_core.member_key(g["name"], m["model"], m.get("_key_id"))
-                    if not CD.available(mk):
-                        more_attempts.append({"member": mk,
-                                              "status": "cooldown",
-                                              "retry_in": round(CD.remaining(mk)),
-                                              "reason": CD.reason.get(mk, "")})
-                        continue
-                    mp = int(m.get("max_pixels", 0) or 0)
-                    if mp > 0 and req_px > mp:
-                        more_attempts.append({"member": mk, "status": "size_exceeds",
-                                              "error": "request %dx%d (%d px) exceeds model max_pixels %d"
-                                                       % (req_w, req_h, req_px, mp), "transient": False})
-                        continue
-                    if g.get("name") == "novai-image" and not novai_charged_local[0]:
-                        ok, qmsg, _, _ = NOVAI.reserve("text_image")
-                        if not ok:
-                            more_attempts.append({"member": mk, "status": "novai_quota",
-                                                  "error": qmsg, "transient": False})
-                            CD.set(mk, 1800, "novai daily quota exhausted")
-                            novai_charged_local[0] = True
-                            continue
-                        novai_charged_local[0] = True
-                    ep = m.get("endpoint") or g.get("endpoint") or "/images/generations"
-                    if not ep.startswith("/"):
-                        ep = "/" + ep
-                    hdrs = {"Content-Type": "application/json"}
-                    if m.get("_key"):
-                        hdrs["Authorization"] = f"Bearer {m['_key']}"
-                    for hk, hv in (g.get("extra_headers") or {}).items():
-                        hdrs[hk] = hv
-                    start_rtime = time.time()
-                    try:
-                        if kind == "get_binary":
-                            u = _build_get_url(gbase, ep, m, g, payload, prompt, size, n)
-                            log("retry GET %s", u)
-                            if _aid:
-                                ACT.step(_aid, "重试 GET %s" % mk, status="attempt")
-                            with _group_lock(gname):
-                                rs, raw, rh = gw_core.http_get_binary(u, hdrs, timeout=timeout)
-                            cost = round(time.time() - start_rtime, 2)
-                            body = raw.decode("utf-8", "replace") if isinstance(raw, (bytes, bytearray)) else str(raw)
-                            if rs == 200 and raw:
-                                bin_data = bytes(raw)
-                                if _aid:
-                                    ACT.relabel(_aid, "[%s] %s" % (gw_core.model_abbr(m), m["model"]))
-                                    ACT.finish(_aid, "success", served_by=mk, http_status=200)
-                                # --- GET OK: 落盘 ---
-                                ok3, p3, fn3 = save_bytes(bytes(raw), prompt, output_dir, gw_core.model_abbr(m))
-                                if not ok3:
-                                    CD.set(mk, se_cd, "save failed")
-                                    more_attempts.append({"member": mk, "status": rs,
-                                                          "error": "save failed",
-                                                          "cost": cost, "detail": str(p3)[:300], "transient": False})
-                                else:
-                                    if KEY_STATS: KEY_STATS.record(mk, "ok")
-                                    _post_success_cooldown(g, mk)
-                                    log("retry OK via %s (%.2fs) -> %s", mk, cost, p3)
-                                    local_url_retry = (f"http://{CFG.get('host', '127.0.0.1')}:",
-                                                       f"{CFG.get('port', 8798)}/files/{fn3}")
-                                    if _aid:
-                                        ACT.relabel(_aid, "[%s] %s" % (gw_core.model_abbr(m), m["model"]))
-                                        ACT.finish(_aid, "success", served_by=mk, http_status=rs)
-                                    return rs, {
-                                        "created": int(time.time()),
-                                        "data": [{"url": local_url_retry}],
-                                        "saved": [{"ok": True, "url": "", "local_path": p3,
-                                                   "file": fn3, "local_url": local_url_retry, "error": ""}],
-                                        "_gateway": {"via": mk, "group": gname,
-                                                     "model": m["model"], "cost_sec": cost,
-                                                     "attempts": attempts + more_attempts}}, mk
-                            kind = "network_error"
-                            cd_sec = se_cd
-                            if gw_core.is_auth_error(rs, body):
-                                if KEY_STATS: KEY_STATS.record(mk, "auth_error")
-                                cd_sec, kind = auth_cd, "auth_error"
-                            elif gw_core.is_queue_full(rs, body):
-                                if KEY_STATS: KEY_STATS.record(mk, "queue_full")
-                                cd_sec, kind = qf_cd, "queue_full"
-                            elif gw_core.is_rate_limited(rs, body):
-                                if KEY_STATS: KEY_STATS.record(mk, "rate_limited")
-                                cd_sec = gw_core.get_retry_after(rh, rl_cd, body)
-                                kind = "rate_limited"
-                            elif gw_core.is_model_not_found(rs, body):
-                                if KEY_STATS: KEY_STATS.record(mk, "model_not_found")
-                                cd_sec, kind = 1800, "model_not_found"
-                            elif gw_core.is_server_error(rs):
-                                if KEY_STATS: KEY_STATS.record(mk, "server_error")
-                                cd_sec, kind = se_cd, "server_error"
-                            elif 400 <= rs < 500:
-                                if KEY_STATS: KEY_STATS.record(mk, "invalid_request")
-                                cd_sec, kind = bad_cd, "invalid_request"
-                            CD.set(mk, cd_sec, kind)
-                            if KEY_STATS:
-                                KEY_STATS.record(mk, "rate_limited" if kind == "rate_limited" else kind)
-                            more_attempts.append({"member": mk, "status": rs, "error": kind,
-                                                  "cost": cost, "detail": (body or "")[:300],
-                                                  "retry_in": round(cd_sec) if cd_sec else None,
-                                                  "transient": kind in TRANSIENT_KINDS})
-                        else:
-                            fwd = {"model": m["model"], "prompt": prompt, "n": n}
-                            if m.get("supports_size", True):
-                                fwd["size"] = size
-                            if response_format and m.get("supports_response_format", False):
-                                fwd["response_format"] = response_format
-                            img2img_cfg = g.get("img2img")
-                            img2img_applied2 = False
-                            if img2img_cfg:
-                                res2 = pack_img2img(payload, img2img_cfg)
-                                if res2:
-                                    fld, leaf, val2 = res2
-                                    if leaf:
-                                        fwd.setdefault(fld, {})[leaf] = val2
-                                    else:
-                                        fwd[fld] = val2
-                                    img2img_applied2 = True
-                            fwd.update(_extra_params_for(payload, img2img_applied2,
-                                                       packed=bool(img2img_cfg)))
-                            for k, v in (g.get("default_params") or {}).items():
-                                fwd.setdefault(k, v)
-                            fwd = gw_core.apply_request_overrides(fwd, m)
-                            _prepare_neg_for_member(fwd, g, m)
-                            _drop_declared_params(fwd, g, m)
-                            # 按当前成员重新取 base_url: 主循环的 base 是循环变量,
-                            # 全候选冷却时主循环没执行过 -> NameError -> 500
-                            url = (g.get("base_url") or "").rstrip("/") + ep
-                            log("retry POST %s", url)
-                            if _aid:
-                                ACT.step(_aid, "重试 %s (POST)" % mk, status="attempt")
-                            with _group_lock(gname):
-                                rs, body2, rh = gw_core.http_post_json(url, hdrs, fwd, timeout=timeout)
-                            cost = round(time.time() - start_rtime, 2)
-                            try:
-                                res_j = json.loads(body2)
-                            except Exception:
-                                CD.set(mk, se_cd, "invalid json")
-                                more_attempts.append({"member": mk, "status": rs,
-                                                      "error": "invalid json",
-                                                      "cost": cost, "transient": False})
-                                continue
-                            items2 = res_j.get("data") or []
-                            if not items2:
-                                CD.set(mk, se_cd, "empty data")
-                                more_attempts.append({"member": mk, "status": rs,
-                                                      "error": "empty data",
-                                                      "cost": cost, "transient": False})
-                                continue
-                            saved2 = []
-                            for it in items2:
-                                ok3, p3, fn3 = save_image(it.get("url") or "",
-                                                          it.get("b64_json") or "", prompt, output_dir, gw_core.model_abbr(m))
-                                saved2.append({"ok": ok3, "url": it.get("url") or "",
-                                               "local_path": p3 if ok3 else "",
-                                               "file": fn3 if ok3 else "",
-                                               "local_url": (f"http://{CFG.get('host', '127.0.0.1')}:",
-                                                            f"{CFG.get('port', 8798)}/files/{fn3}") if ok3 else "",
-                                               "error": "" if ok3 else p3})
-                            if any(s["ok"] for s in saved2):
-                                saved.extend(saved2)
-                                items.extend(items2)
-                                if KEY_STATS: KEY_STATS.record(mk, "ok")
-                                _post_success_cooldown(g, mk)
-                                log("retry OK via %s (%.2fs) -> %d image(s)", mk, cost,
-                                    sum(1 for s in saved2 if s["ok"]))
-                                if _aid:
-                                    ACT.relabel(_aid, "[%s] %s" % (gw_core.model_abbr(m), m["model"]))
-                                    ACT.finish(_aid, "success", served_by=mk, http_status=rs)
-                                return rs, {"created": int(time.time()), "data": items,
-                                            "saved": saved,
-                                            "_gateway": {"via": mk, "group": gname,
-                                                         "model": m["model"], "cost_sec": cost,
-                                                         "attempts": attempts + more_attempts}}, mk
-                            else:
-                                CD.set(mk, se_cd, "all saves failed")
-                                more_attempts.append({"member": mk, "status": rs, "error": "all saves failed",
-                                                      "cost": cost, "detail": str(saved2)[:300], "transient": False})
-                                continue
-                            if ok:
-                                saved.extend(saved2)
-                                items.extend(items2)
-                                if _aid:
-                                    ACT.relabel(_aid, "[%s] %s" % (abbr, m["model"]))
-                                    ACT.finish(_aid, "success", served_by=mk, http_status=rs)
-                                return rs, {"created": int(time.time()), "data": items,
-                                             "saved": saved, "_gateway": {
-                                                 "via": mk, "group": gname, "model": m["model"],
-                                                 "cost_sec": cost, "attempts": attempts + more_attempts}}, mk
-                            kind2 = "network_error"
-                            cd_sec2 = se_cd
-                            if gw_core.is_auth_error(rs, body2):
-                                if KEY_STATS: KEY_STATS.record(mk, "auth_error")
-                                cd_sec2, kind2 = auth_cd, "auth_error"
-                            elif gw_core.is_queue_full(rs, body2):
-                                if KEY_STATS: KEY_STATS.record(mk, "queue_full")
-                                cd_sec2, kind2 = qf_cd, "queue_full"
-                            elif gw_core.is_rate_limited(rs, body2):
-                                if KEY_STATS: KEY_STATS.record(mk, "rate_limited")
-                                cd_sec2 = gw_core.get_retry_after(rh, rl_cd, body2)
-                                kind2 = "rate_limited"
-                            elif gw_core.is_model_not_found(rs, body2):
-                                if KEY_STATS: KEY_STATS.record(mk, "model_not_found")
-                                cd_sec2, kind2 = 1800, "model_not_found"
-                            elif gw_core.is_server_error(rs):
-                                if KEY_STATS: KEY_STATS.record(mk, "server_error")
-                                cd_sec2, kind2 = se_cd, "server_error"
-                            elif 400 <= rs < 500:
-                                if KEY_STATS: KEY_STATS.record(mk, "invalid_request")
-                                cd_sec2, kind2 = bad_cd, "invalid_request"
-                            CD.set(mk, cd_sec2, kind2)
-                            if KEY_STATS:
-                                KEY_STATS.record(mk, "rate_limited" if kind2 == "rate_limited" else kind2)
-                            more_attempts.append({"member": mk, "status": rs, "error": kind2,
-                                                  "cost": cost, "detail": (body2 or "")[:300],
-                                                  "retry_in": round(cd_sec2) if cd_sec2 else None,
-                                                  "transient": kind2 in TRANSIENT_KINDS})
+                    res = _attempt_member(m, round_ctx)
+                    if res["fatal"]:
+                        return res["fatal"][0], res["fatal"][1], None
+                    if res["sent"]:
                         new_tried += 1
-                    except Exception as e:
-                        cost = round(time.time() - start_rtime, 2)
-                        if LOG:
-                            LOG.warning("重试异常 %s: %s", mk, e)
-                        if _aid:
-                            ACT.step(_aid, "重试异常 %s" % mk, status="attempt")
-                        CD.set(mk, se_cd, "exception")
-                        new_tried += 1
-                        if KEY_STATS:
-                            KEY_STATS.record(mk, "network_error")
-                        more_attempts.append({"member": mk, "status": 0, "error": "exception",
-                                              "cost": cost, "detail": str(e)[:300], "transient": True})
+                    if res["resp"] is not None:
+                        res["resp"]["_gateway"] = dict(
+                            res["via"], attempts=attempts + more_attempts)
+                        tried += new_tried
+                        return 200, res["resp"], res["via"]["via"]
+                    if res["attempt"]:
+                        more_attempts.append(res["attempt"])
                 if new_tried == 0:
                     break
+                tried += new_tried
                 attempts.extend(more_attempts)
                 retry_vals = [a.get("retry_in") for a in more_attempts
                               if a.get("transient") and isinstance(a.get("retry_in"), (int, float))]
@@ -1354,7 +1147,7 @@ def handle_image(payload):
             return 503, {
                 "error": {
                     "message": "上游图片队列已满, 请 %d 秒后重试 (已尝试 %d 个, 重试 %d 轮)"
-                               % (retry_in, tried + sum(a.get("cost", 0) for a in more_attempts), attempt_rounds),
+                               % (retry_in, tried, attempt_rounds),
                     "type": "upstream_queue_full",
                     "retry_after_sec": retry_in,
                     "attempts": attempts,
