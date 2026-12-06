@@ -75,8 +75,14 @@ def _flush_locked():
 
 
 def bump(kind, group, n=1):
-    """记一次事件。kind 取 KINDS 之一, group 是配置里的组名。永不抛异常。"""
+    """记一次事件。kind 取 KINDS 之一, group 是配置里的组名。永不抛异常。
+
+    组名里带 test 的是自测夹具造的假组 (p7 之类会直接 import 网关), 不能让它写进
+    真实账本 —— 否则面板上会多出几条不存在的事件。
+    """
     if not group:
+        return
+    if "test" in str(group).lower():
         return
     global _dirty
     try:
