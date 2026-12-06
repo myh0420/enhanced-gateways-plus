@@ -29,6 +29,18 @@
   .section h2{font-size:14px;color:var(--sub);text-transform:uppercase;
     letter-spacing:.08em;margin:0 0 10px;font-weight:600}
   .quota{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+  /* 额度/限流日历: 组名一列 + 最近 N 天一列, 颜色深浅代表当天被打的次数 */
+  .qcal{display:grid;grid-template-columns:120px repeat(7,1fr);gap:6px;align-items:center}
+  .qcal .hd{font-size:11px;color:var(--sub);text-align:center}
+  .qcal .gname{font-size:12px;color:var(--txt);white-space:nowrap;overflow:hidden;
+    text-overflow:ellipsis}
+  .qcal .cell{height:26px;border-radius:6px;background:var(--panel2);
+    display:flex;align-items:center;justify-content:center;font-size:11px;color:var(--sub)}
+  .qcal .cell.l1{background:#16324f;color:#bcd8ff}
+  .qcal .cell.l2{background:#1f4a6e;color:#dff0ff}
+  .qcal .cell.l3{background:#7a4b16;color:#ffe8c2}
+  .qcal .cell.l4{background:#7d2320;color:#ffd9d6}
+  .qcal .foot{font-size:11px;color:var(--sub);margin-top:6px}
   .qcard{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:13px 15px}
   .qcard .t{display:flex;justify-content:space-between;font-size:13px;margin-bottom:7px}
   .bar{height:8px;background:var(--panel2);border-radius:5px;overflow:hidden}
@@ -231,6 +243,8 @@
       <h2>总览 <span class="pill" id="corever"></span></h2>
       <h3>每日免费额度 (NovAI / FreeTheAI)</h3>
       <div class="quota" id="quota"></div>
+      <h3>额度 / 限流日历 <span class="pill" id="qcal-sum"></span></h3>
+      <div class="qcal" id="quota-cal"></div>
       <h3>网关健康</h3><div class="statusrow" id="overview-status"></div>
       <h3>增强能力 (core 分层骨架)</h3><div class="enhbox" id="enh-overview"></div>
     </section>
@@ -380,6 +394,52 @@ function renderQuota(q){
   }).join("");
 }
 
+async function loadQuotaCalendar(){
+  const box=$("#quota-cal");if(!box)return;
+  try{
+    const r=await fetch('/api/quota-calendar?days=7');const d=await r.json();
+    renderQuotaCalendar(d);
+  }catch(e){
+    box.innerHTML='<div class="empty">额度日历加载失败: '+esc(e)+'</div>';
+  }
+}
+
+// 近 7 天「429 / 额度耗尽 / 组饱和」热力格: 一眼看出哪组在耗额度
+function renderQuotaCalendar(d){
+  const box=$("#quota-cal"),sum=$("#qcal-sum");
+  if(!box)return;
+  const days=(d&&d.days)||[];
+  if(!days.length){
+    box.innerHTML='<div class="empty">'+(d&&d.error?('读取账本失败: '+esc(d.error)):'暂无记录（网关运行后按天累计）')+'</div>';
+    if(sum)sum.textContent='';
+    return;
+  }
+  const groups=Object.keys((d&&d.groups)||{});
+  const total=days.reduce((s,x)=>s+((x.totals&&x.totals.all)||0),0);
+  if(sum)sum.textContent=total?('近 7 天共 '+total+' 次'):'近 7 天无事件';
+  if(!groups.length){
+    box.innerHTML='<div class="empty">近 7 天没有 429 / 额度耗尽事件</div>';
+    return;
+  }
+  groups.sort((a,b)=>{
+    const x=d.groups[a]||{},y=d.groups[b]||{};
+    const sx=((x.quota||0)*3+(x.sat||0)*2+(x.rl||0)),sy=((y.quota||0)*3+(y.sat||0)*2+(y.rl||0));
+    return sy-sx;
+  });
+  const lvl=n=>n<=0?'':n<3?'l1':n<10?'l2':n<30?'l3':'l4';
+  let html='<div class="hd"></div>'+days.map(x=>'<div class="hd">'+esc(x.date.slice(5))+'</div>').join('');
+  groups.forEach(g=>{
+    html+='<div class="gname" title="'+esc(g)+'">'+esc(g)+'</div>';
+    days.forEach(x=>{
+      const k=(x.groups&&x.groups[g])||{},n=(k.rl||0)+(k.quota||0)+(k.sat||0);
+      const tip=g+' '+x.date+' | 429 '+(k.rl||0)+' · 额度 '+(k.quota||0)+' · 饱和 '+(k.sat||0);
+      html+='<div class="cell '+lvl(n)+'" title="'+esc(tip)+'">'+(n||'')+'</div>';
+    });
+  });
+  html+='<div class="foot">格内数字 = 429 + 额度耗尽 + 组饱和；颜色越深越多</div>';
+  box.innerHTML=html;
+}
+
 function renderCards(gws){
   gws.forEach(g=>{
     const box=document.getElementById('cardbox-'+g.name);
@@ -513,6 +573,7 @@ async function load(){
     $("#clock").textContent='连接面板失败: '+e;
   }
   loadLog(true);
+  loadQuotaCalendar();
   if(!_cfgLoaded){loadConfig();_cfgLoaded=true;}
   if(_tick++%3===0){loadEvents();loadGlobalLog();}
 }

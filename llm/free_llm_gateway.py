@@ -68,6 +68,50 @@ try:
 except Exception:
     pass
 
+# 每日额度账本: 只记事件, 写盘是缓冲的; 面板据此画 7 天热力格。
+# 导入失败不能让网关起不来 —— 账本纯属观测, 丢观测也不能丢服务。
+try:
+    import quota_ledger
+except Exception:
+    quota_ledger = None
+
+# ---- 每日免费额度的「预扣 / 退回」----
+# 请求进来时先 reserve 一次防并发超发, 但请求最终失败(4xx/5xx/断连)时要把这次
+# 预扣退回去, 否则一次失败就白吃 10 次/天 里的 1 次。记在 thread-local 上,
+# 一条 HTTP 请求就是一个线程, 收尾时按最终响应码结算。
+_REQ_CHARGES = threading.local()
+
+
+def _charge_note(bucket):
+    try:
+        lst = getattr(_REQ_CHARGES, "buckets", None)
+        if lst is None:
+            lst = []
+            _REQ_CHARGES.buckets = lst
+        if bucket not in lst:
+            lst.append(bucket)
+    except Exception:
+        pass
+
+
+def _settle_req_charges(handler):
+    """请求收尾: 没拿到 2xx 就把本请求预扣的额度退回。永不抛异常。"""
+    try:
+        status = getattr(handler, "_eg_status_first", None)
+        ok = bool(status and 200 <= int(status) < 300)
+        buckets = getattr(_REQ_CHARGES, "buckets", None) or []
+        if not ok:
+            for b in buckets:
+                QUOTA.release(b, 1)
+                if LOG:
+                    LOG.info("quota release: %s 预扣已退回 (请求未成功, HTTP %s)",
+                             b, status)
+        _REQ_CHARGES.buckets = []
+    except Exception as e:
+        if LOG:
+            LOG.warning("quota settle failed: %r", e)
+
+
 def _novai_try_charge(mk, attempts_log, flag):
     """文本/图片共享桶. 返回 True=放行(并记账一次); False=额度用尽(已记 attempts_log)."""
     if flag[0]:
@@ -80,6 +124,7 @@ def _novai_try_charge(mk, attempts_log, flag):
         CD.set(mk, 1800, "novai daily quota exhausted")
         return False
     flag[0] = True
+    _charge_note("text_image")
     return True
 
 def _freetheai_try_charge(mk, attempts_log, flag):
@@ -94,6 +139,7 @@ def _freetheai_try_charge(mk, attempts_log, flag):
         CD.set(mk, 1800, "freetheai daily quota exhausted")
         return False
     flag[0] = True
+    _charge_note("freetheai")
     return True
 # ---------------------------------------------------------------- 请求内等待重试 (默认关, 零副作用)
 _RETRY_CFGS = {}          # group name -> {enabled/budget_sec/max_retries/interval}
@@ -204,18 +250,9 @@ from core import harnesses as EG_HARNESS
 
 # ---------------------------------------------------------------- logging
 def _init_log():
+    # 统一走 gw_core.init_log: 按大小轮转 + 密钥打码 (URL query / Authorization / sk- 前缀)。
     log_path = CFG.get("log_path", os.path.join(BASE_DIR, "gateway.log"))
-    os.makedirs(os.path.dirname(log_path), exist_ok=True)
-    logger = logging.getLogger("gateway")
-    logger.setLevel(logging.INFO)
-    logger.handlers.clear()
-    fh = logging.FileHandler(log_path, encoding="utf-8")
-    fh.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
-    sh = logging.StreamHandler(sys.stdout)
-    sh.setFormatter(logging.Formatter("%(asctime)s %(message)s"))
-    logger.addHandler(fh)
-    logger.addHandler(sh)
-    return logger
+    return gw_core.init_log("gateway", log_path)
 
 LOG = None
 
@@ -682,6 +719,8 @@ def _mark_saturation(g, retry_after, saturated_groups):
     ttl = _sat_ttl_sec(retry_after)
     CD.set(_sat_key(g["name"]), ttl,
            "group-saturated (upstream Retry-After=%ss)" % int(retry_after or 0))
+    if quota_ledger:
+        quota_ledger.bump("sat", g["name"])
     if LOG:
         LOG.info("group-saturated %s (Retry-After %ds) -> skip rest of group, "
                  "group cooled %ds for later requests", g["name"], retry_after, ttl)
@@ -1317,6 +1356,9 @@ def _note_ratelimit_streak(mk, upstream_sec, default_sec):
             n = 0
         n += 1
         _RL_STREAK[mk] = (n, now)
+    # 账本只关心"哪个组被 429 打了", 组名就是冷却键的第一段。
+    if quota_ledger:
+        quota_ledger.bump("rl", str(mk).split("::")[0])
     if upstream_sec != default_sec and upstream_sec > 0:
         return upstream_sec, n
     if n <= 1:
@@ -3092,6 +3134,13 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass  # 静默默认访问日志, 走自己的 logger
 
+    def send_response(self, code, message=None):
+        # 只记第一个响应码: 流式一旦回了 200, 后续中途错误不再改写这个值,
+        # 额度结算据此判断"这次请求到底算不算成功"。
+        if getattr(self, "_eg_status_first", None) is None:
+            self._eg_status_first = code
+        return super().send_response(code, message)
+
     def handle_error(self, request, client_address):
         # 客户端断开 (ConnectionAborted/BrokenPipe) 是常态, 不打印惊悚 traceback
         import sys as _sys
@@ -3138,6 +3187,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not gw_core.check_inbound_auth(self, CFG.get("security")):
             return
+        self._eg_status_first = None  # keep-alive 下同一 handler 会复用, 每次请求重置
         length = int(self.headers.get("Content-Length", 0))
         raw = self.rfile.read(length).decode("utf-8", "replace") if length else ""
         fn = ROUTER.dispatch("POST", self.path)
@@ -3153,6 +3203,9 @@ class Handler(BaseHTTPRequestHandler):
                 # 500 之前只回一句 type+msg, 日志里没有栈, 定位只能靠猜。补全栈。
                 LOG.exception("unhandled 500 on %s %s", self.command, self.path)
             self._send(500, {"error": {"message": "%s: %s" % (type(e).__name__, e)}})
+        finally:
+            # 请求没成功就把每日免费额度的预扣退回去 (novai / freetheai)
+            _settle_req_charges(self)
 
     def _eg_send_ctx(self, rctx):
         """把请求管道的结果写回客户端 (统一附加增强响应头)。"""
@@ -3344,6 +3397,8 @@ class Handler(BaseHTTPRequestHandler):
                         KEY_STATS.record_failure(mk, "quota_exhausted")
                     CD.set(mk, quota_cd, f"quota exhausted HTTP{e.code}")
                     _mark_saturation(g, quota_cd, saturated_groups)
+                    if quota_ledger:
+                        quota_ledger.bump("quota", g["name"])
                 elif is_auth_error(e.code):
                     if KEY_STATS:
                         KEY_STATS.record_failure(mk, "auth_error")

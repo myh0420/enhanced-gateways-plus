@@ -86,7 +86,7 @@ def _reveal_value(value):
 
 GATEWAYS = [
     {"name": "llm", "label": "LLM 文本网关", "port": _p("llm"), "dir": "llm",
-     "script": "free_llm_gateway.py", "log": "gateway.log",
+     "script": "free_llm_gateway.py", "log": "gateway.log", "supervise": True,
      "title": "LLM-Gateway-%d" % _p("llm"), "status": "/status", "activity": "/activity"},
     {"name": "image", "label": "图片网关", "port": _p("image"), "dir": "image",
      "script": "image-gateway.py", "log": "gateway.log",
@@ -361,8 +361,19 @@ def start_gateway(g):
             except Exception:
                 pass
         logf = open(log_path, "ab", buffering=0)
+        # 标记 supervise 的网关交给守护进程拉起: 进程崩了会被自动重启,
+        # 否则就是"裸进程", 崩一次就永久离线 (8797 之前就是这个状态)。
+        if g.get("supervise"):
+            _sv = os.path.join(GATEWAYS_DIR, "shared", "supervise.py")
+            if os.path.exists(_sv):
+                argv = [py, _sv, "--dir", os.path.join(GATEWAYS_DIR, g["dir"]),
+                        "--script", g["script"]]
+            else:
+                argv = [py, script]
+        else:
+            argv = [py, script]
         p = subprocess.Popen(
-            [py, script],
+            argv,
             cwd=os.path.join(GATEWAYS_DIR, g["dir"]),
             stdout=logf, stderr=logf,
             env=env,
@@ -1911,6 +1922,34 @@ def _r_index(h, ctx):
 @PANEL_ROUTER.get("/api/overview", exact=True)
 def _r_overview(h, ctx):
     h._send_json(200, get_overview())
+
+
+@PANEL_ROUTER.get("/api/quota-calendar", exact=True)
+def _r_quota_calendar(h, ctx):
+    """近 N 天的 429 / 额度耗尽 / 组饱和计数 (来自 shared/quota_ledger.py)。
+
+    返回 {"days": [{date, groups, totals}], "groups": 汇总} —— 让前端直接画,
+    不必自己再聚合。账本文件不存在时返回空列表而不是报错。
+    """
+    try:
+        days = int(_q(ctx, "days", "7") or 7)
+    except Exception:
+        days = 7
+    days = max(1, min(days, 30))
+    try:
+        import quota_ledger
+        snap = quota_ledger.snapshot(days)
+    except Exception as e:
+        h._send_json(200, {"days": [], "groups": {},
+                           "error": "%s: %s" % (type(e).__name__, e)})
+        return
+    groups = {}
+    for d in snap:
+        for gname, kinds in (d.get("groups") or {}).items():
+            acc = groups.setdefault(gname, {"rl": 0, "quota": 0, "sat": 0})
+            for k in ("rl", "quota", "sat"):
+                acc[k] += int((kinds or {}).get(k, 0) or 0)
+    h._send_json(200, {"days": snap, "groups": groups})
 
 
 @PANEL_ROUTER.get("/api/log", exact=True)

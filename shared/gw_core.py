@@ -151,10 +151,52 @@ def path_of(*parts):
 
 
 # ---------------------------------------------------------------- 日志
+# 日志里出现密钥的形态: URL query、Authorization 头、各家 key 前缀。
+# 500 兜底现在会 LOG.exception 打全栈, 栈里可能带着请求 URL, 必须统一打码。
+_SECRET_REDACT = [
+    (re.compile(r"(?i)(authorization\s*[:=]\s*bearer\s+)[^\s\"',;}]+"), r"\1***"),
+    (re.compile(r"(?i)((?:[?&\s]|^)(?:key|api[_-]?key|token|access[_-]?token|sig|"
+                r"signature|secret|password)=)[^\s\"',;}]+", re.M), r"\1***"),
+    (re.compile(r"\bsk-[A-Za-z0-9_\-]{8,}"), "sk-***"),
+    (re.compile(r"\bAIza[0-9A-Za-z_\-]{20,}"), "AIza***"),
+    (re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}"), "gh*_***"),
+    (re.compile(r"\bhf_[A-Za-z0-9]{20,}"), "hf_***"),
+    (re.compile(r"\bxox[baprs]-[A-Za-z0-9\-]{10,}"), "xox*-***"),
+]
+
+
+def redact(text):
+    """把文本里的密钥/令牌替换成 ***。非字符串原样返回。"""
+    if not isinstance(text, str) or not text:
+        return text
+    for pat, rep in _SECRET_REDACT:
+        text = pat.sub(rep, text)
+    return text
+
+
+class RedactFormatter(logging.Formatter):
+    """在格式化结果上打码, 不改 record 本身 —— 多 handler 共享同一条 record。"""
+
+    def format(self, record):
+        return redact(super().format(record))
+
+
+def _env_int(key, default):
+    try:
+        v = int(os.environ.get(key, "") or default)
+        return v if v > 0 else default
+    except Exception:
+        return default
+
+
 def init_log(name, log_path=None):
     """
     初始化日志。文件日志不可用时降级为纯控制台 —— 日志写不进去也要能跑,
     不能因为一个文件句柄就把整个网关卡死在启动阶段。
+
+    文件日志按大小轮转 (默认 10MB × 5 份, 可用 EG_LOG_MAX_BYTES /
+    EG_LOG_BACKUPS 覆盖), 避免 gateway.log 无限增长; 落盘与控制台输出
+    都经过 redact() 打码。
     """
     if not log_path:
         log_path = path_of("logs", f"{name}.log")
@@ -168,10 +210,14 @@ def init_log(name, log_path=None):
     logger.handlers.clear()
     logger.propagate = False
 
-    fmt = logging.Formatter("%(asctime)s %(levelname)s %(message)s")
+    fmt = RedactFormatter("%(asctime)s %(levelname)s %(message)s")
 
+    max_bytes = _env_int("EG_LOG_MAX_BYTES", 10 * 1024 * 1024)
+    backups = _env_int("EG_LOG_BACKUPS", 5)
     try:
-        fh = logging.FileHandler(log_path, encoding="utf-8")
+        import logging.handlers as _lh
+        fh = _lh.RotatingFileHandler(log_path, maxBytes=max_bytes,
+                                     backupCount=backups, encoding="utf-8")
         fh.setFormatter(fmt)
         logger.addHandler(fh)
     except Exception as e:

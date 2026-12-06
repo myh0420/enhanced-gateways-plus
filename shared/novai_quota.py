@@ -99,6 +99,23 @@ def reserve(bucket, n=1):
     return _with_lock(_do)
 
 
+def release(bucket, n=1):
+    """把 reserve 预扣的额度退回 (请求最终失败、没拿到任何上游结果时用)。
+
+    预扣不退的老问题: 一次失败的调用也会白吃 10 次/天 里的一次配额, 撞几次就把
+    当天额度耗光。退还有下限 0, 不会把计数推成负数。
+    返回 (ok: bool, msg: str, used: int, limit: int)。
+    """
+    def _do():
+        d = _reset_if_new_day(_load())
+        used = d.get(bucket, 0)
+        new = max(0, int(used) - int(n))
+        d[bucket] = new
+        _save(d)
+        return (True, "", new, LIMITS.get(bucket, 0))
+    return _with_lock(_do)
+
+
 def peek(bucket):
     """只读查询当前用量, 不修改. 返回 (used, limit)."""
     def _do():
