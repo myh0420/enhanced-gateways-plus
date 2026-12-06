@@ -1352,10 +1352,16 @@ async function loadEvents(){
       const p=pg[name], e=document.getElementById('enh-'+name);
       if(!e)return;
       const cache=(p.cache&&p.cache.entries!=null)?p.cache:null;
+      // 命中率 = hits / (hits + misses); misses 包含"没查到"和"TTL 过期"两种
+      const cHit=cache?(cache.hits||0):0, cMiss=cache?(cache.misses||0):0;
+      const cAll=cHit+cMiss;
+      const cRate=cAll?(cHit/cAll*100).toFixed(1)+'%':'—';
+      const cacheTxt=cache?(cRate+' · '+cHit+'/'+cAll+' · '+cache.entries+' 条 · TTL '+cache.ttl_sec+'s'):'—';
       const evc=p.events||{};
       e.innerHTML=[
         enhCard('监听端口',':'+(p.ports&&p.ports[name]||'—')),
-        enhCard('缓存命中',cache?cache.hits+' 次 / '+cache.entries+' 条':'—'),
+        enhCard('缓存命中率',cacheTxt),
+        enhCard('缓存写入',cache?(cache.puts||0)+' 次':'—'),
         enhCard('事件计数',Object.keys(evc).length?Object.keys(evc).map(k=>k+':'+evc[k]).slice(0,3).join(' · '):'无'),
         enhCard('分层骨架','Router · Pipeline · Observer')
       ].join('');

@@ -351,6 +351,29 @@ def _responses_to_openai(p):
             if not isinstance(item, dict):
                 out["messages"].append({"role": "user", "content": str(item)})
                 continue
+            ityp = item.get("type")
+            # 工具往返: Responses 把 assistant 的调用和 tool 的结果都放在 input 里,
+            # 各是一种 item 类型, 必须换成 chat 的 tool_calls / role=tool。
+            if ityp == "function_call":
+                out["messages"].append({
+                    "role": "assistant", "content": None,
+                    "tool_calls": [{
+                        "id": item.get("call_id") or item.get("id") or
+                              ("call_" + uuid.uuid4().hex[:16]),
+                        "type": "function",
+                        "function": {"name": item.get("name") or "",
+                                     "arguments": item.get("arguments") or "{}"},
+                    }],
+                })
+                continue
+            if ityp == "function_call_output":
+                out["messages"].append({
+                    "role": "tool",
+                    "tool_call_id": item.get("call_id") or "",
+                    "content": item.get("output") if isinstance(item.get("output"), str)
+                               else json.dumps(item.get("output"), ensure_ascii=False),
+                })
+                continue
             role = item.get("role", "user")
             if role not in ("user", "assistant", "system", "developer"):
                 role = "user"
@@ -367,6 +390,29 @@ def _responses_to_openai(p):
         out["temperature"] = p["temperature"]
     if p.get("top_p") is not None:
         out["top_p"] = p["top_p"]
+    # 工具: Responses 是扁平结构 {type:"function", name, parameters},
+    # chat 是嵌套 {type:"function", function:{name, parameters}}。
+    conv, _names = [], []
+    for t in (p.get("tools") or []):
+        if not isinstance(t, dict) or t.get("type") != "function":
+            continue
+        fn = t.get("function") if isinstance(t.get("function"), dict) else t
+        name = fn.get("name")
+        if not name:
+            continue
+        conv.append({"type": "function", "function": {
+            "name": name,
+            "description": fn.get("description") or "",
+            "parameters": fn.get("parameters") or {"type": "object", "properties": {}},
+        }})
+    if conv:
+        out["tools"] = conv
+        tc = p.get("tool_choice")
+        if isinstance(tc, str) and tc in ("auto", "required", "none"):
+            out["tool_choice"] = tc
+        elif isinstance(tc, dict) and tc.get("name"):
+            out["tool_choice"] = {"type": "function",
+                                  "function": {"name": tc.get("name")}}
     out["_eg_protocol"] = "responses"
     return out
 
@@ -388,8 +434,43 @@ def _gemini_to_openai(p, path=""):
         role = c.get("role", "user")
         role = "assistant" if role == "model" else "user"
         parts = c.get("parts") or []
-        text = "".join(str(x.get("text", "")) for x in parts if isinstance(x, dict))
-        out["messages"].append({"role": role, "content": text})
+        texts, calls, tool_msgs = [], [], []
+        for part in parts:
+            if not isinstance(part, dict):
+                texts.append(str(part))
+                continue
+            # Gemini 的函数调用/结果都是 parts 里的独立字段, 没有 OpenAI 的
+            # tool_calls / role=tool 结构, 这里一一对应过去。
+            if part.get("functionCall"):
+                fc = part["functionCall"] or {}
+                calls.append({
+                    "id": "call_" + uuid.uuid4().hex[:16],
+                    "type": "function",
+                    "function": {"name": fc.get("name") or "",
+                                 "arguments": json.dumps(fc.get("args") or {},
+                                                         ensure_ascii=False)},
+                })
+            elif part.get("functionResponse"):
+                fr = part["functionResponse"] or {}
+                resp = fr.get("response")
+                tool_msgs.append({
+                    "role": "tool",
+                    "tool_call_id": "call_" + str(fr.get("name") or "fn"),
+                    "content": resp if isinstance(resp, str)
+                               else json.dumps(resp, ensure_ascii=False),
+                })
+            else:
+                texts.append(str(part.get("text", "")))
+        text = "\n".join(t for t in texts if t)
+        if role == "assistant":
+            msg = {"role": "assistant", "content": text or None}
+            if calls:
+                msg["tool_calls"] = calls
+            if text or calls:
+                out["messages"].append(msg)
+        else:
+            out["messages"].extend(tool_msgs)
+            out["messages"].append({"role": "user", "content": text})
     gc = p.get("generationConfig") or {}
     if gc.get("maxOutputTokens"):
         out["max_tokens"] = gc["maxOutputTokens"]
@@ -399,6 +480,27 @@ def _gemini_to_openai(p, path=""):
         out["top_p"] = gc["topP"]
     if gc.get("stopSequences"):
         out["stop"] = gc["stopSequences"]
+    # 工具: Gemini 的 functionDeclarations -> OpenAI tools
+    conv = []
+    for t in (p.get("tools") or []):
+        if not isinstance(t, dict):
+            continue
+        for fd in (t.get("functionDeclarations") or []):
+            if not isinstance(fd, dict) or not fd.get("name"):
+                continue
+            conv.append({"type": "function", "function": {
+                "name": fd.get("name"),
+                "description": fd.get("description") or "",
+                "parameters": fd.get("parameters") or {"type": "object", "properties": {}},
+            }})
+    if conv:
+        out["tools"] = conv
+        mode = (((p.get("toolConfig") or {}).get("functionCallingConfig") or {})
+                .get("mode"))
+        mapped = {"ANY": "required", "AUTO": "auto", "NONE": "none"}.get(
+            str(mode or "").upper())
+        if mapped:
+            out["tool_choice"] = mapped
     out["_eg_protocol"] = "gemini"
     return out
 
@@ -412,10 +514,21 @@ def _ollama_to_openai(p, path=""):
     if isinstance(msgs, list) and msgs:
         for m in msgs:
             if isinstance(m, dict):
-                out["messages"].append({"role": m.get("role", "user"),
-                                        "content": m.get("content", "")})
+                msg = {"role": m.get("role", "user"),
+                       "content": m.get("content", "")}
+                # Ollama 的工具调用格式与 OpenAI 一致, 原样带过去即可
+                if m.get("tool_calls"):
+                    msg["tool_calls"] = m["tool_calls"]
+                if m.get("tool_call_id"):
+                    msg["tool_call_id"] = m["tool_call_id"]
+                out["messages"].append(msg)
     elif p.get("prompt"):
         out["messages"].append({"role": "user", "content": str(p["prompt"])})
+    if isinstance(p.get("tools"), list):
+        conv = [t for t in p["tools"]
+                if isinstance(t, dict) and t.get("type") == "function"]
+        if conv:
+            out["tools"] = conv
     opts = p.get("options") or {}
     if opts.get("temperature") is not None:
         out["temperature"] = opts["temperature"]
@@ -491,6 +604,37 @@ def anthropic_blocks(openai_resp):
     return blocks
 
 
+def _openai_tool_calls(openai_resp):
+    """取 OpenAI 响应里的工具调用, 统一成 [{id, name, args, raw}]。
+
+    arguments 在上游是 JSON 字符串, 各家客户端要的形态不同 (Gemini 要对象、
+    Responses 要原样字符串), 所以两种都留着。
+    """
+    try:
+        msg = ((openai_resp.get("choices") or [{}])[0] or {}).get("message") or {}
+    except Exception:
+        return []
+    calls = []
+    for c in (msg.get("tool_calls") or []):
+        if not isinstance(c, dict):
+            continue
+        fn = c.get("function") or {}
+        raw = fn.get("arguments")
+        try:
+            args = json.loads(raw) if isinstance(raw, str) and raw else (raw or {})
+        except Exception:
+            args = {}
+        if not isinstance(args, dict):
+            args = {"value": args}
+        calls.append({
+            "id": c.get("id") or ("call_" + uuid.uuid4().hex[:16]),
+            "name": fn.get("name") or "",
+            "args": args,
+            "raw": raw if isinstance(raw, str) else json.dumps(args, ensure_ascii=False),
+        })
+    return calls
+
+
 def from_openai(openai_resp, protocol, model="auto", status=200):
     """把统一 OpenAI 响应转成客户端协议格式。"""
     if status != 200 or not isinstance(openai_resp, dict):
@@ -521,24 +665,37 @@ def from_openai(openai_resp, protocol, model="auto", status=200):
             "usage": {"input_tokens": pin, "output_tokens": pout},
         }
     if protocol == "responses":
+        calls = _openai_tool_calls(openai_resp)
+        if calls:
+            output = [{"type": "function_call", "id": c["id"], "call_id": c["id"],
+                       "name": c["name"], "arguments": c["raw"],
+                       "status": "completed"} for c in calls]
+        else:
+            output = [{
+                "type": "message", "id": "msg_" + uuid.uuid4().hex[:20],
+                "status": "completed", "role": "assistant",
+                "content": [{"type": "output_text", "text": text, "annotations": []}],
+            }]
         return {
             "id": "resp_" + uuid.uuid4().hex[:24],
             "object": "response",
             "created_at": int(time.time()),
             "status": "completed",
             "model": model,
-            "output": [{
-                "type": "message", "id": "msg_" + uuid.uuid4().hex[:20],
-                "status": "completed", "role": "assistant",
-                "content": [{"type": "output_text", "text": text, "annotations": []}],
-            }],
+            "output": output,
             "usage": {"input_tokens": pin, "output_tokens": pout,
                       "total_tokens": pin + pout},
         }
     if protocol == "gemini":
+        calls = _openai_tool_calls(openai_resp)
+        parts = [{"text": text}] if text else []
+        for c in calls:
+            parts.append({"functionCall": {"name": c["name"], "args": c["args"]}})
+        if not parts:
+            parts = [{"text": ""}]
         return {
             "candidates": [{
-                "content": {"parts": [{"text": text}], "role": "model"},
+                "content": {"parts": parts, "role": "model"},
                 "finishReason": "STOP", "index": 0, "safetyRatings": [],
             }],
             "usageMetadata": {
@@ -548,10 +705,16 @@ def from_openai(openai_resp, protocol, model="auto", status=200):
             "modelVersion": model,
         }
     if protocol == "ollama":
+        calls = _openai_tool_calls(openai_resp)
+        msg = {"role": "assistant", "content": text}
+        if calls:
+            msg["tool_calls"] = [{"function": {"name": c["name"],
+                                               "arguments": c["args"]}}
+                                 for c in calls]
         return {
             "model": model,
             "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-            "message": {"role": "assistant", "content": text},
+            "message": msg,
             "done": True, "done_reason": "stop",
             "prompt_eval_count": pin, "eval_count": pout,
         }
