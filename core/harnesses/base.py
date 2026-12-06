@@ -29,13 +29,38 @@ class HarnessCapabilities:
 
 
 def header(headers, name):
-    """大小写不敏感地取 header 值; headers 非 dict 时返回空串。"""
-    if not isinstance(headers, dict):
+    """大小写不敏感地取 header 值; headers 非 dict 时返回空串。
+
+    BaseHTTPRequestHandler.headers 是 http.client.HTTPMessage (email 结构),
+    不是 dict —— 只判断 isinstance(dict) 会让线上识别永远拿到空 UA
+    (2026-12-06 实测: 真实请求 harness 一直识别不出来)。这里优先用它的
+    get() (大小写不敏感), 再退化到 items() 遍历。
+    """
+    if headers is None:
         return ""
-    want = name.lower()
-    for k, v in headers.items():
-        if str(k).lower() == want:
-            return str(v or "")
+    if isinstance(headers, dict):
+        want = name.lower()
+        for k, v in headers.items():
+            if str(k).lower() == want:
+                return str(v or "")
+        return ""
+    g = getattr(headers, "get", None)
+    if callable(g):
+        try:
+            v = g(name)
+            if v is not None:
+                return str(v)
+        except Exception:
+            pass
+    items = getattr(headers, "items", None)
+    if callable(items):
+        want = name.lower()
+        try:
+            for k, v in items():
+                if str(k).lower() == want:
+                    return str(v or "")
+        except Exception:
+            return ""
     return ""
 
 

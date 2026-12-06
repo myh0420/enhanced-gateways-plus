@@ -32,7 +32,9 @@ class ClaudeCodeHarness(HarnessAdapter):
 
     def detect(self, headers=None, payload=None, path=None):
         ua = header(headers, "user-agent").lower()
-        if "claude-code" in ua:
+        # 真实 UA 是 "claude-cli/2.0.x (external, cli)" —— 只匹配 "claude-code"
+        # 会一个都认不出来 (2026-12-06 实测确认), 故同时认 claude-cli/claude_code。
+        if any(k in ua for k in ("claude-code", "claude_code", "claude-cli")):
             return True
         app = header(headers, "x-app").lower()
         if "claude" in app:

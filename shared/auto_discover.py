@@ -9,7 +9,7 @@ auto_discover.py  --  免 key 免注册的免费 provider 自动发现
   本脚本在网关每次 fresh-start 时运行, 对每个 enabled 候选:
     1. 探测: 可达 + 免 key (不带 Authorization 也能 200) + 能拿到模型列表
     2. 成功 -> 自动建组 (credentials=[], auto_discovered=true) 或接管更新同名组
-    3. 失败 -> 不建组; 若已有同名 auto_discovered 组则标记 enabled=false
+    3. 失败 -> 不建组; 若已有同名 auto_discovered 组只记 _discover_error, 不改 enabled
 
 特点:
   - 纯标准库 (urllib/json/os), 零第三方依赖
@@ -197,12 +197,15 @@ def apply_discovery(cfg, catalog):
         grp, err = discover_one(entry)
         if not grp:  # 探测失败或配置缺失
             name = entry.get("name", "?")
-            # 若已有同名 auto_discovered 组 -> 标记不可用, 不删(保留可见)
+            # 若已有同名 auto_discovered 组 -> 只记录失败, 不改 enabled。
+            # 以前这里直接 enabled=False: 开机时一次网络抖动/上游 30s 超时,
+            # 就把整组从候选池里静默摘掉, 之后必须重启才会回来, 而界面上
+            # 只看到"组没了"。可用性交给冷却和请求期探测判断。
             for g in groups:
                 if g.get("name") == name and g.get("auto_discovered"):
-                    g["enabled"] = False
                     g["_discover_error"] = err
-            results.append((name, "probe FAILED: %s" % err))
+                    g["_discover_failed_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
+            results.append((name, "probe FAILED (group left enabled): %s" % err))
             continue
         name = grp["name"]
         takeover = entry.get("takeover", False)

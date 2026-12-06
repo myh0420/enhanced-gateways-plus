@@ -53,6 +53,8 @@ def test_retry_after():
         ("头优先于 body", {"Retry-After": "7"}, UNOROUTER_429, 7),
         ("头大小写不敏感", {"retry-after": "9"}, "", 9),
         ("超长等待被夹到 86400", {}, "retry in 999999s", 86400),
+        # ovhcloud 实测回 2214574s(约 25 天): 头部路径此前完全不封顶, 会让 key 静默死一个月
+        ("头里的异常长值也被夹到 86400", {"Retry-After": "2214574"}, "", 86400),
     ]
     for name, hdr, body, exp in cases:
         got = gw_core.get_retry_after(hdr, 300, body)
@@ -373,6 +375,84 @@ def test_trace_key():
         G.ACT, G._http_post_json_raw = old
 
 
+def test_group_sat_persists():
+    """组饱和必须跨请求生效: 第二个请求不该再从头撞同一个组。
+
+    以前 saturated_groups 只是单请求内的 set, 下一个请求照样从组头一个个试。
+    """
+    sys.path.insert(0, os.path.join(ROOT, "llm"))
+    import free_llm_gateway as G
+
+    d = tempfile.mkdtemp(prefix="p7satp_")
+    calls = []
+
+    def fake_post(url, headers, payload, timeout, mk=None):
+        calls.append(payload.get("model"))
+        if payload.get("model") == "m1":
+            return 429, {"error": {"message": UNOROUTER_429}}, {}
+        return 200, {"choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}],
+                     "usage": {"completion_tokens": 5}}, {}
+
+    g = {"name": "satp", "base_url": "http://127.0.0.1:1", "members": []}
+    cands = [{"model": mo, "_group": g, "_key": "", "_key_id": "main"}
+             for mo in ("m1", "m2")]
+    old = (G.CFG, G.build_candidates, G.post_chat, G.CD, G.KEY_STATS, G.ACT,
+           G.LOG, G.build_credential_list)
+    _old_rot = G.gw_core.rotation_offset
+    try:
+        _routing_env(G, os.path.join(d, "dead.json"))
+        G.gw_core.rotation_offset = lambda n, salt="": 0
+        G.build_candidates = lambda: list(cands)
+        G.post_chat = fake_post
+        G.CD = G.Cooldown()
+        G.KEY_STATS = None
+        G.ACT = None
+        G.LOG = None
+        G.build_credential_list = lambda grp: [("main", "k", False)]
+
+        req = {"model": "auto", "messages": [{"role": "user", "content": "hi"}]}
+        s1, _b1, _ = G._handle_chat_raw(dict(req))
+        first_calls = list(calls)
+        # 组饱和应已落进冷却表
+        sat_key = G._sat_key("satp")
+        cooled = not G.CD.available(sat_key)
+        ttl_ok = G._sat_ttl_sec(2214574) <= 1800
+
+        calls.clear()
+        s2, b2, _ = G._handle_chat_raw(dict(req))
+    finally:
+        (G.CFG, G.build_candidates, G.post_chat, G.CD, G.KEY_STATS, G.ACT,
+         G.LOG, G.build_credential_list) = old
+        G.gw_core.rotation_offset = _old_rot
+        G.reset_outb()
+
+    check("H3 饱和写进冷却表(跨请求可见)", cooled is True, "key=%s" % sat_key)
+    check("H4 组级饱和 TTL 封顶 1800s (25 天的头上游也只停半小时)",
+          ttl_ok is True, "ttl=%s" % G._sat_ttl_sec(2214574))
+    check("H5 第一个请求: 首次 429 后同组兄弟不再打(单凭证组)", first_calls == ["m1"] and s1 == 429,
+          "calls=%s status=%s" % (first_calls, s1))
+    check("H6 第二个请求: 整组已被冷却, 一次上游都不打",
+          calls == [] and s2 == 429, "calls=%s status=%s" % (calls, s2))
+
+
+def test_group_lock_merged():
+    """流式与非流式必须共用同一把组级闸门, 否则 max_concurrency 只对一半路径生效。"""
+    sys.path.insert(0, os.path.join(ROOT, "llm"))
+    import free_llm_gateway as G
+
+    old = G.CFG
+    try:
+        G.CFG = {"groups": [{"name": "mergecheck", "members": [],
+                             "rate_limit": {"max_concurrency": 4}}]}
+        a = G._group_lock("mergecheck")
+        b = G._group_semaphore("mergecheck")
+        c = G._group_lock("mergecheck")
+    finally:
+        G.CFG = old
+    check("H7 _group_lock 与 _group_semaphore 是同一个对象", a is b)
+    check("H8 重复取用仍返回同一实例", a is c)
+
+
 def main():
     print("== A. Retry-After 取证 ==")
     test_retry_after()
@@ -388,6 +468,10 @@ def main():
     test_candidates_skip_dead()
     print("== H. 组级饱和跳过 ==")
     test_group_saturation()
+    print("== H2. 组饱和跨请求 ==")
+    test_group_sat_persists()
+    print("== H3. 组级闸门合并 ==")
+    test_group_lock_merged()
     print("== I. 读超时冷却 ==")
     test_timeout_cooldown()
     print("== G. Key 追踪 ==")

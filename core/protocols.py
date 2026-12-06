@@ -182,10 +182,59 @@ def _anthropic_to_openai(p):
         if not isinstance(m, dict):
             continue
         role = m.get("role", "user")
+        content = m.get("content")
+        # assistant: text / tool_use -> content + tool_calls
+        if role == "assistant":
+            blocks = content if isinstance(content, list) else \
+                [{"type": "text", "text": "" if content is None else str(content)}]
+            texts, calls = [], []
+            for b in blocks:
+                if not isinstance(b, dict):
+                    texts.append(str(b))
+                    continue
+                t = b.get("type")
+                if t == "text":
+                    texts.append(str(b.get("text", "")))
+                elif t == "tool_use":
+                    calls.append({
+                        "id": b.get("id") or ("call_" + uuid.uuid4().hex[:16]),
+                        "type": "function",
+                        "function": {
+                            "name": b.get("name") or "",
+                            "arguments": json.dumps(b.get("input") or {},
+                                                    ensure_ascii=False),
+                        },
+                    })
+                # thinking / redacted_thinking: 上游不接受, 丢弃
+            text = "\n".join(x for x in texts if x)
+            msg = {"role": "assistant", "content": text if text else None}
+            if calls:
+                msg["tool_calls"] = calls
+            if text or calls:
+                out["messages"].append(msg)
+            continue
+        # user: tool_result 必须变成独立的 role=tool 消息, 且排在用户正文之前
+        if role == "user" and isinstance(content, list):
+            tool_msgs, keep = [], []
+            for b in content:
+                if isinstance(b, dict) and b.get("type") == "tool_result":
+                    tool_msgs.append({
+                        "role": "tool",
+                        "tool_call_id": b.get("tool_use_id") or "",
+                        "content": _tool_result_text(b),
+                    })
+                else:
+                    keep.append(b)
+            if tool_msgs:
+                out["messages"].extend(tool_msgs)
+                if keep:
+                    out["messages"].append({"role": "user",
+                                            "content": _blocks_to_content(keep)})
+                continue
         if role not in ("user", "assistant", "system"):
             role = "user"
         out["messages"].append({"role": role,
-                                "content": _blocks_to_content(m.get("content"))})
+                                "content": _blocks_to_content(content)})
     if p.get("max_tokens") is not None:
         out["max_tokens"] = p["max_tokens"]
     if p.get("temperature") is not None:
@@ -194,9 +243,73 @@ def _anthropic_to_openai(p):
         out["top_p"] = p["top_p"]
     if p.get("stop_sequences"):
         out["stop"] = p["stop_sequences"]
+    # 工具声明: Anthropic {name, description, input_schema} -> OpenAI function
+    tools = _anthropic_tools_to_openai(p.get("tools"))
+    if tools:
+        out["tools"] = tools
+        tc = _anthropic_tool_choice_to_openai(p.get("tool_choice"))
+        if tc is not None:
+            out["tool_choice"] = tc
     # 标记为「非原生」, 供响应转换与流式判断
     out["_eg_protocol"] = "anthropic"
     return out
+
+
+def _tool_result_text(block):
+    """tool_result.content 可为字符串或内容块数组。"""
+    c = block.get("content")
+    if isinstance(c, str):
+        return c
+    if isinstance(c, list):
+        parts = []
+        for b in c:
+            if isinstance(b, dict):
+                if b.get("type") == "text":
+                    parts.append(str(b.get("text", "")))
+                elif b.get("type") == "image":
+                    parts.append("[image]")
+            elif b is not None:
+                parts.append(str(b))
+        return "\n".join(parts)
+    if c is None:
+        return ""
+    return str(c)
+
+
+def _anthropic_tools_to_openai(tools):
+    out = []
+    for t in tools or []:
+        if not isinstance(t, dict):
+            continue
+        name = t.get("name")
+        if not name:
+            continue
+        fn = {"name": str(name)}
+        if t.get("description"):
+            fn["description"] = str(t["description"])
+        schema = t.get("input_schema")
+        fn["parameters"] = schema if isinstance(schema, dict) else {
+            "type": "object", "properties": {}}
+        out.append({"type": "function", "function": fn})
+    return out
+
+
+def _anthropic_tool_choice_to_openai(tc):
+    """auto/any/none/tool -> OpenAI tool_choice。"""
+    if not isinstance(tc, dict):
+        if isinstance(tc, str):
+            return {"auto": "auto", "any": "required", "none": "none"}.get(tc)
+        return None
+    t = tc.get("type")
+    if t == "auto":
+        return "auto"
+    if t == "any":
+        return "required"
+    if t == "none":
+        return "none"
+    if t == "tool" and tc.get("name"):
+        return {"type": "function", "function": {"name": tc["name"]}}
+    return None
 
 
 def _responses_to_openai(p):
@@ -314,6 +427,70 @@ def _ollama_to_openai(p, path=""):
 
 # ---------------------------------------------------------------- 出站 <- OpenAI
 
+def _stop_reason(openai_resp):
+    """OpenAI finish_reason -> Anthropic stop_reason。"""
+    try:
+        fr = ((openai_resp.get("choices") or [{}])[0] or {}).get("finish_reason")
+    except Exception:
+        fr = None
+    return {
+        "length": "max_tokens",
+        "tool_calls": "tool_use",
+        "function_call": "tool_use",
+        "content_filter": "end_turn",
+        "stop": "end_turn",
+    }.get(str(fr or "").lower(), "end_turn")
+
+
+def anthropic_blocks(openai_resp):
+    """OpenAI message -> Anthropic content blocks (text + tool_use)。"""
+    if not isinstance(openai_resp, dict):
+        return []
+    try:
+        ch = (openai_resp.get("choices") or [{}])[0] or {}
+        msg = ch.get("message") or ch.get("delta") or {}
+    except Exception:
+        return []
+    blocks = []
+    c = msg.get("content")
+    if isinstance(c, list):
+        text = "".join(str(b.get("text", "")) for b in c if isinstance(b, dict))
+    elif isinstance(c, str):
+        text = c
+    else:
+        text = ""
+    if not text.strip():
+        # 推理模型: content 空但 reasoning_content 有内容时仍给一个 text 块
+        for k in ("reasoning_content", "reasoning"):
+            v = msg.get(k)
+            if isinstance(v, str) and v.strip():
+                text = v
+                break
+    if text:
+        blocks.append({"type": "text", "text": text})
+    for tc in msg.get("tool_calls") or []:
+        if not isinstance(tc, dict):
+            continue
+        fn = tc.get("function") or {}
+        raw = fn.get("arguments")
+        if isinstance(raw, str):
+            try:
+                args = json.loads(raw) if raw.strip() else {}
+            except Exception:
+                args = {"_raw": raw}
+        elif isinstance(raw, dict):
+            args = raw
+        else:
+            args = {}
+        blocks.append({
+            "type": "tool_use",
+            "id": tc.get("id") or ("toolu_" + uuid.uuid4().hex[:20]),
+            "name": fn.get("name") or "",
+            "input": args if isinstance(args, dict) else {},
+        })
+    return blocks
+
+
 def from_openai(openai_resp, protocol, model="auto", status=200):
     """把统一 OpenAI 响应转成客户端协议格式。"""
     if status != 200 or not isinstance(openai_resp, dict):
@@ -331,11 +508,16 @@ def from_openai(openai_resp, protocol, model="auto", status=200):
     text = extract_text(openai_resp)
     pin, pout = _usage(openai_resp)
     if protocol == "anthropic":
+        blocks = anthropic_blocks(openai_resp)
+        has_tool = any(b.get("type") == "tool_use" for b in blocks)
+        if not blocks:
+            blocks = [{"type": "text", "text": ""}]
         return {
             "id": "msg_" + uuid.uuid4().hex[:24],
             "type": "message", "role": "assistant", "model": model,
-            "content": [{"type": "text", "text": text}],
-            "stop_reason": "end_turn", "stop_sequence": None,
+            "content": blocks,
+            "stop_reason": "tool_use" if has_tool else _stop_reason(openai_resp),
+            "stop_sequence": None,
             "usage": {"input_tokens": pin, "output_tokens": pout},
         }
     if protocol == "responses":
@@ -390,30 +572,196 @@ def openai_to_ollama_tags(models_resp):
 
 
 def anthropic_sse(openai_resp, model="auto"):
-    """把非流式响应包装成 Anthropic Messages SSE 事件序列 (供 stream=true 客户端)。"""
-    text = extract_text(openai_resp)
+    """把非流式响应包装成 Anthropic Messages SSE 事件序列 (stream=true 的兜底路径)。
+
+    带 tool_calls 时按 tool_use 块输出 (start + input_json_delta + stop),
+    否则只有一个 text 块。真正的逐字转发见 AnthropicStreamTranslator。
+    """
     pin, pout = _usage(openai_resp)
     mid = "msg_" + uuid.uuid4().hex[:24]
+    blocks = anthropic_blocks(openai_resp)
+    if not blocks:
+        blocks = [{"type": "text", "text": ""}]
+    has_tool = any(b.get("type") == "tool_use" for b in blocks)
 
     def ev(name, obj):
         return "event: %s\ndata: %s\n\n" % (name, json.dumps(obj, ensure_ascii=False))
 
-    chunks = [
-        ev("message_start", {"type": "message_start", "message": {
-            "id": mid, "type": "message", "role": "assistant", "model": model,
-            "content": [], "stop_reason": None, "stop_sequence": None,
-            "usage": {"input_tokens": pin, "output_tokens": 0}}}),
-        ev("content_block_start", {"type": "content_block_start", "index": 0,
-                                   "content_block": {"type": "text", "text": ""}}),
-        ev("content_block_delta", {"type": "content_block_delta", "index": 0,
-                                   "delta": {"type": "text_delta", "text": text}}),
-        ev("content_block_stop", {"type": "content_block_stop", "index": 0}),
-        ev("message_delta", {"type": "message_delta",
-                             "delta": {"stop_reason": "end_turn", "stop_sequence": None},
-                             "usage": {"output_tokens": pout}}),
-        ev("message_stop", {"type": "message_stop"}),
-    ]
+    chunks = [ev("message_start", {"type": "message_start", "message": {
+        "id": mid, "type": "message", "role": "assistant", "model": model,
+        "content": [], "stop_reason": None, "stop_sequence": None,
+        "usage": {"input_tokens": pin, "output_tokens": 0}}})]
+    for i, b in enumerate(blocks):
+        if b.get("type") == "tool_use":
+            chunks.append(ev("content_block_start", {
+                "type": "content_block_start", "index": i,
+                "content_block": {"type": "tool_use", "id": b["id"],
+                                  "name": b["name"], "input": {}}}))
+            chunks.append(ev("content_block_delta", {
+                "type": "content_block_delta", "index": i,
+                "delta": {"type": "input_json_delta",
+                          "partial_json": json.dumps(b.get("input") or {},
+                                                     ensure_ascii=False)}}))
+        else:
+            chunks.append(ev("content_block_start", {
+                "type": "content_block_start", "index": i,
+                "content_block": {"type": "text", "text": ""}}))
+            chunks.append(ev("content_block_delta", {
+                "type": "content_block_delta", "index": i,
+                "delta": {"type": "text_delta", "text": b.get("text") or ""}}))
+        chunks.append(ev("content_block_stop", {"type": "content_block_stop", "index": i}))
+    chunks.append(ev("message_delta", {
+        "type": "message_delta",
+        "delta": {"stop_reason": "tool_use" if has_tool else _stop_reason(openai_resp),
+                  "stop_sequence": None},
+        "usage": {"output_tokens": pout}}))
+    chunks.append(ev("message_stop", {"type": "message_stop"}))
     return "".join(chunks).encode("utf-8")
+
+
+class AnthropicStreamTranslator:
+    """OpenAI chat SSE 分片 -> Anthropic Messages SSE 事件 (逐块实时转换)。
+
+    用法:
+        tr = AnthropicStreamTranslator(model)
+        tr.start()               # 连接建立后立刻发 message_start
+        tr.feed(openai_chunk)    # 每收到一个 data: {json} 调一次, 返回要写的字节
+        tr.finish()              # 收到 [DONE] 或流结束
+
+    只做流式所需的最小状态机: 文本块按需打开/关闭, 工具调用按 index 缓存到
+    拿到 id+name 后再开块 (OpenAI 首片只给 id/name, 参数随后分片到达)。
+    thinking / reasoning 内容当前不转 (Anthropic thinking 块需要签名, 语义不同)。
+    """
+
+    def __init__(self, model="auto"):
+        self.model = model
+        self.msg_id = "msg_" + uuid.uuid4().hex[:24]
+        self._next_index = 0
+        self._open = None            # (index, kind) 当前打开的块
+        self._tools = {}             # openai tool index -> {"idx","id","name","args"}
+        self._started = False
+        self._finished = False
+        self.stop_reason = None
+        self.input_tokens = 0
+        self.output_tokens = 0
+
+    # -- 内部 -------------------------------------------------------
+    @staticmethod
+    def _ev(name, obj):
+        return ("event: %s\ndata: %s\n\n"
+                % (name, json.dumps(obj, ensure_ascii=False))).encode("utf-8")
+
+    def _close_open(self):
+        if not self._open:
+            return b""
+        idx, _kind = self._open
+        self._open = None
+        return self._ev("content_block_stop", {"type": "content_block_stop",
+                                               "index": idx})
+
+    def _open_text(self):
+        if self._open and self._open[1] == "text":
+            return b""
+        out = self._close_open()
+        idx = self._next_index
+        self._next_index += 1
+        self._open = (idx, "text")
+        return out + self._ev("content_block_start", {
+            "type": "content_block_start", "index": idx,
+            "content_block": {"type": "text", "text": ""}})
+
+    # -- 对外 -------------------------------------------------------
+    def start(self):
+        if self._started:
+            return b""
+        self._started = True
+        return self._ev("message_start", {"type": "message_start", "message": {
+            "id": self.msg_id, "type": "message", "role": "assistant",
+            "model": self.model, "content": [], "stop_reason": None,
+            "stop_sequence": None,
+            "usage": {"input_tokens": self.input_tokens, "output_tokens": 0}}})
+
+    def feed(self, chunk):
+        if not isinstance(chunk, dict):
+            return b""
+        if chunk.get("error"):
+            err = chunk["error"]
+            msg = err.get("message") if isinstance(err, dict) else str(err)
+            return self._ev("error", {"type": "error", "error": {
+                "type": "api_error", "message": str(msg or "upstream error")}})
+        usage = chunk.get("usage") or {}
+        if usage:
+            self.input_tokens = usage.get("prompt_tokens") or self.input_tokens
+            self.output_tokens = usage.get("completion_tokens") or self.output_tokens
+        try:
+            choice = (chunk.get("choices") or [{}])[0] or {}
+        except Exception:
+            return b""
+        delta = choice.get("delta") or {}
+        out = b""
+        piece = delta.get("content")
+        if isinstance(piece, str) and piece:
+            out += self._open_text()
+            idx = self._open[0] if self._open else 0
+            out += self._ev("content_block_delta", {
+                "type": "content_block_delta", "index": idx,
+                "delta": {"type": "text_delta", "text": piece}})
+        for tc in delta.get("tool_calls") or []:
+            if not isinstance(tc, dict):
+                continue
+            ti = tc.get("index", 0)
+            fn = tc.get("function") or {}
+            st = self._tools.setdefault(
+                ti, {"idx": None, "id": None, "name": None, "args": ""})
+            if tc.get("id"):
+                st["id"] = tc["id"]
+            if fn.get("name"):
+                st["name"] = fn["name"]
+            frag = fn.get("arguments")
+            if isinstance(frag, str) and frag:
+                st["args"] += frag
+            # id+name 齐了才开块; 之前到达的参数字节先缓存
+            if st["idx"] is None and st["id"] and st["name"]:
+                out += self._close_open()
+                st["idx"] = self._next_index
+                self._next_index += 1
+                out += self._ev("content_block_start", {
+                    "type": "content_block_start", "index": st["idx"],
+                    "content_block": {"type": "tool_use", "id": st["id"],
+                                      "name": st["name"], "input": {}}})
+                self._open = (st["idx"], "tool_use")
+                if st["args"]:
+                    out += self._ev("content_block_delta", {
+                        "type": "content_block_delta", "index": st["idx"],
+                        "delta": {"type": "input_json_delta",
+                                  "partial_json": st["args"]}})
+                    st["args"] = ""
+            elif st["idx"] is not None and isinstance(frag, str) and frag:
+                out += self._ev("content_block_delta", {
+                    "type": "content_block_delta", "index": st["idx"],
+                    "delta": {"type": "input_json_delta", "partial_json": frag}})
+        fr = choice.get("finish_reason")
+        if fr:
+            self.stop_reason = {
+                "length": "max_tokens", "tool_calls": "tool_use",
+                "function_call": "tool_use", "stop": "end_turn",
+                "content_filter": "end_turn",
+            }.get(str(fr).lower(), "end_turn")
+        return out
+
+    def finish(self):
+        if self._finished:
+            return b""
+        self._finished = True
+        out = self._close_open()
+        out += self._ev("message_delta", {
+            "type": "message_delta",
+            "delta": {"stop_reason": self.stop_reason or
+                      ("tool_use" if self._tools else "end_turn"),
+                      "stop_sequence": None},
+            "usage": {"output_tokens": self.output_tokens}})
+        out += self._ev("message_stop", {"type": "message_stop"})
+        return out
 
 
 def responses_sse(openai_resp, model="auto"):

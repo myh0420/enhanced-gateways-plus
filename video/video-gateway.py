@@ -30,6 +30,7 @@ import re
 import time
 import uuid
 import threading
+from concurrent.futures import ThreadPoolExecutor
 import datetime
 import urllib.parse
 import base64
@@ -402,6 +403,90 @@ def normalize_video_params(payload, member):
 
 
 # ---------------------------------------------------------------- 任务管理
+# 任务落盘 (2026-12-06): 此前 TASKS 是纯内存 dict, 进程一重启, 已提交的上游任务
+# 就彻底失联 —— 调用方 GET /v1/videos/<id> 得到 404, 上游那边还在跑并且照样计费。
+# 现在每个任务写一个 <id>.json, 启动时回读, 进程内的轮询线程接着推进。
+TASK_DIR = os.path.join(_EG_ROOT, "enh_state", "video-tasks")
+
+
+def _task_keep_hours():
+    try:
+        return max(1.0, float(CFG.get("task_keep_hours") or 168))
+    except Exception:
+        return 168.0
+
+
+def _task_path(tid):
+    return os.path.join(TASK_DIR, "%s.json" % tid)
+
+
+def _persist_task(task):
+    """原子写单个任务文件。失败只记日志, 绝不影响请求主流程。"""
+    if not task or not task.get("id"):
+        return False
+    try:
+        os.makedirs(TASK_DIR, exist_ok=True)
+        p = _task_path(task["id"])
+        tmp = p + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(task, f, ensure_ascii=False)
+        os.replace(tmp, p)
+        return True
+    except Exception as e:
+        log("任务落盘失败 %s: %s", task.get("id"), e)
+        return False
+
+
+def _load_tasks():
+    """启动时把磁盘上的任务读回 TASKS(含已完成的, 保证重启后 GET 仍能查到结果)。"""
+    loaded = 0
+    if not os.path.isdir(TASK_DIR):
+        return 0
+    cutoff = time.time() - _task_keep_hours() * 3600
+    try:
+        names = os.listdir(TASK_DIR)
+    except Exception:
+        return 0
+    with TASKS_LOCK:
+        for fn in names:
+            if not fn.endswith(".json"):
+                continue
+            p = os.path.join(TASK_DIR, fn)
+            try:
+                with open(p, "r", encoding="utf-8") as f:
+                    t = json.load(f)
+                if not isinstance(t, dict) or not t.get("id"):
+                    continue
+                if float(t.get("created_at") or 0) < cutoff:
+                    os.remove(p)
+                    continue
+                TASKS[t["id"]] = t
+                loaded += 1
+            except Exception as e:
+                log("任务回读失败 %s: %s", fn, e)
+    if loaded and LOG:
+        LOG.info("restored %d video task(s) from %s", loaded, TASK_DIR)
+    return loaded
+
+
+def _prune_tasks():
+    """清掉超过保留期的终态任务(内存 + 磁盘)。在途任务永不清理。"""
+    cutoff = time.time() - _task_keep_hours() * 3600
+    dead = []
+    with TASKS_LOCK:
+        for tid, t in list(TASKS.items()):
+            if t.get("status") in ("completed", "failed") \
+                    and float(t.get("updated_at") or t.get("created_at") or 0) < cutoff:
+                dead.append(tid)
+                TASKS.pop(tid, None)
+    for tid in dead:
+        try:
+            os.remove(_task_path(tid))
+        except Exception:
+            pass
+    return len(dead)
+
+
 def _new_task(payload, member):
     tid = "vt_" + uuid.uuid4().hex[:16]
     now = int(time.time())
@@ -432,6 +517,7 @@ def _new_task(payload, member):
     }
     with TASKS_LOCK:
         TASKS[tid] = task
+    _persist_task(task)
     return task
 
 
@@ -442,7 +528,9 @@ def _update_task(tid, **kw):
             return None
         t.update(kw)
         t["updated_at"] = int(time.time())
-        return dict(t)
+        snap = dict(t)
+    _persist_task(snap)
+    return snap
 
 
 # ---------------------------------------------------------------- 提交幂等
@@ -527,7 +615,23 @@ def _delivery_view(resp, task, cb, delivery, budget=0):
 def get_task(tid):
     with TASKS_LOCK:
         t = TASKS.get(tid)
-        return dict(t) if t else None
+        if t:
+            return dict(t)
+    # 内存里没有: 可能是重启后内存刚清空、还没跑 _load_tasks, 或任务文件比进程新。
+    # 直接读盘兜底, 避免"任务其实在上游跑着, 网关却回 404"。
+    p = _task_path(str(tid or ""))
+    if not os.path.isfile(p):
+        return None
+    try:
+        with open(p, "r", encoding="utf-8") as f:
+            t = json.load(f)
+        if isinstance(t, dict) and t.get("id"):
+            with TASKS_LOCK:
+                TASKS.setdefault(t["id"], t)
+            return dict(t)
+    except Exception as e:
+        log("任务读盘失败 %s: %s", tid, e)
+    return None
 
 
 # ============================================================================
@@ -1244,7 +1348,7 @@ def _poll_once(task):
         headers["Authorization"] = f"Bearer {key_val}"
 
     status, body, resp_headers = gw_core.http_get_json(
-        url, headers, timeout=CFG.get("poll_timeout_sec", 60))
+        url, headers, timeout=CFG.get("poll_timeout_sec", 20))
 
     if status != 200:
         # 429/503 视为仍在排队, 不算终态失败
@@ -1304,30 +1408,67 @@ def _poll_apply(task):
     return done, err
 
 
-def poll_worker():
-    """后台线程: 定期推进所有 processing 中的任务。"""
-    interval = CFG.get("poll_interval_sec", 10)
+def _poll_tick(ex, inflight, inflight_lock, now):
+    """一轮轮询调度: 把 processing 中的任务提交给线程池, 同一任务不重复提交。
+
+    抽成独立函数是为了能离线测「同一任务两轮只提交一次」, 不必起真线程。
+    ex 只需有 submit(fn) 方法。
+    """
     max_sec = CFG.get("task_max_wait_sec", 900)
+    with TASKS_LOCK:
+        pending = [dict(t) for t in TASKS.values() if t.get("status") == "processing"]
+    submitted = 0
+    for t in pending:
+        if now - t.get("created_at", now) > max_sec:
+            if ACT is not None and t.get("_activity_id"):
+                ACT.finish(t["_activity_id"], "failed", error=f"任务超时 (>{max_sec}s)")
+            _update_task(t["id"], status="failed", error=f"任务超时 (>{max_sec}s)")
+            _async_video_hook(get_task(t["id"]))
+            continue
+        with inflight_lock:
+            if t["id"] in inflight:
+                continue
+            inflight.add(t["id"])
+
+        def _job(task=t):
+            try:
+                _poll_apply(task)
+            except Exception as e:
+                log("轮询异常 task=%s: %s", task.get("id"), e)
+            finally:
+                with inflight_lock:
+                    inflight.discard(task["id"])
+
+        try:
+            ex.submit(_job)
+            submitted += 1
+        except Exception as e:
+            with inflight_lock:
+                inflight.discard(t["id"])
+            log("轮询提交失败 task=%s: %s", t.get("id"), e)
+    return submitted
+
+
+def poll_worker():
+    """后台线程: 定期推进所有 processing 中的任务。
+
+    2026-12-06: 从"单线程串行"改成小线程池。以前 _poll_once 里的 GET 超时是 60s,
+    一个卡住的上游会把后面所有任务一起堵死, 10 个任务就是 10 分钟。
+    """
+    interval = CFG.get("poll_interval_sec", 10)
+    workers = int(CFG.get("poll_workers", 4) or 4)
+    ex = ThreadPoolExecutor(max_workers=max(1, workers), thread_name_prefix="vpoll")
+    inflight = set()
+    inflight_lock = threading.Lock()
+    tick = 0
     while True:
         time.sleep(interval)
         try:
-            now = int(time.time())
-            with TASKS_LOCK:
-                pending = [dict(t) for t in TASKS.values()
-                           if t.get("status") == "processing"]
-            for t in pending:
-                if now - t.get("created_at", now) > max_sec:
-                    if ACT is not None and t.get("_activity_id"):
-                        ACT.finish(t["_activity_id"], "failed",
-                                   error=f"任务超时 (>{max_sec}s)")
-                    _update_task(t["id"], status="failed",
-                                 error=f"任务超时 (>{max_sec}s)")
-                    _async_video_hook(get_task(t["id"]))
-                    continue
-                try:
-                    _poll_apply(t)
-                except Exception as e:
-                    log("轮询异常 task=%s: %s", t.get("id"), e)
+            _poll_tick(ex, inflight, inflight_lock, int(time.time()))
+            tick += 1
+            # 每 30 轮(约 5 分钟)清一次过期终态任务, 避免 TASKS 无限增长
+            if tick % 30 == 0:
+                _prune_tasks()
         except Exception as e:
             log("轮询线程异常: %s", e)
 
@@ -1587,7 +1728,10 @@ def main():
         sys.exit(1)
     gw_core.write_pid(PID_PATH)
 
-    # 启动后台轮询线程
+    # 启动后台轮询线程 (先把上次进程留下的任务读回来, 否则重启后这些任务永远停在 processing)
+    restored = _load_tasks()
+    if restored:
+        LOG.info("重启续跑: 已恢复 %d 个视频任务 (status=processing 的会继续轮询)", restored)
     t = threading.Thread(target=poll_worker, daemon=True)
     t.start()
 

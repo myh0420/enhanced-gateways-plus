@@ -47,6 +47,11 @@ class ResponseCache:
             "top_p": payload.get("top_p"),
             "n": payload.get("n"),
             "size": payload.get("size"),
+            # 工具声明必须进 key: 同一段 messages、不同 tools, 上游的回答可能一次
+            # 是纯文本、一次是 tool_use。此前 key 不含 tools, 编码 agent 换个工具集
+            # 重问会命中上一次的缓存答案 (看起来像"模型不肯调工具")。
+            "tools": payload.get("tools"),
+            "tool_choice": payload.get("tool_choice"),
         }
         blob = json.dumps(salient, ensure_ascii=False, sort_keys=True, default=str)
         digest = hashlib.sha256(blob.encode("utf-8")).hexdigest()[:24]

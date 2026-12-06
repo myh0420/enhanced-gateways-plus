@@ -200,6 +200,7 @@ from core.router import Router
 from core.middleware import RequestContext, get_pipeline
 from core.cache import get_cache
 from core import protocols as EG_PROTO
+from core import harnesses as EG_HARNESS
 
 # ---------------------------------------------------------------- logging
 def _init_log():
@@ -593,12 +594,15 @@ class KeyStats:
 
 KEY_STATS = None  # initialized in main()
 
-# 组级串行锁: 同一组一次只允许 1 个在途请求, 避免打满组织级并发额度(in-flight limit)
-GROUP_LOCKS = {}
+# 组级并发闸门。历史上这里有两套: _group_lock(流式用的 Lock) 与 _group_semaphore(非流式,
+# 认 rate_limit.max_concurrency)。结果 max_concurrency 只在非流式生效, 同一个组在流式下
+# 永远串行 —— 配了并发也没用, 而且两套锁各排各的队, 实际并发是 1 + n。
+# 2026-12-06: 合并成同一把: 没配 max_concurrency 的组仍是 Lock(串行, 与历史一致),
+# 配了就按该值放开。
+GROUP_LOCKS = {}   # 兼容旧名; 真正的闸门在 _GROUP_SEM
+
 def _group_lock(gname):
-    if gname not in GROUP_LOCKS:
-        GROUP_LOCKS[gname] = threading.Lock()
-    return GROUP_LOCKS[gname]
+    return _group_semaphore(gname)
 
 # ---- 组级限速 / 并发 / 超时 / 请求改写 (仅对配置了相应字段的组生效, 如 amd) ----
 # 未配置的组: 超时回退全局, 并发保持历史串行(Lock)行为, 速率不限速。
@@ -625,14 +629,43 @@ def _group_timeout(g):
     return int(g.get("request_timeout_sec", CFG.get("request_timeout_sec", 60)))
 
 
+SAT_KEY_SUFFIX = "::*::*"
+
+
+def _sat_key(gname):
+    """组级饱和的冷却键。不是成员键(成员键是 组::模型::key), 不参与路由和统计,
+    只用来让后续请求整组跳过。"""
+    return "%s%s" % (gname, SAT_KEY_SUFFIX)
+
+
+def _sat_ttl_sec(retry_after):
+    """组级饱和要冷却多久: 取上游 Retry-After, 再按 saturation_cooldown_max_sec 封顶(默认 30 分钟)。
+
+    为什么组级必须比成员级更短: 一个成员的头(可能来自一条坏 key)不能代表同组另外
+    十几个成员都没额度。成员按 24h 封顶慢慢等, 整组只停 30 分钟再看一次。
+    """
+    try:
+        cap = int(CFG.get("saturation_cooldown_max_sec", 1800) or 1800)
+    except (TypeError, ValueError):
+        cap = 1800
+    try:
+        sec = int(retry_after or 0)
+    except (TypeError, ValueError):
+        sec = 0
+    return max(1, min(sec, max(1, cap)))
+
+
 def _mark_saturation(g, retry_after, saturated_groups):
-    """上游明确要求等很久时, 把整组标记为「本次请求已饱和」。
+    """上游明确要求等很久时, 把整组标记为「饱和」。
 
     UnoRouter 这类池子会把"每账号每 30 分钟 1 次"写在 429 的 body 里。以前只有
     成员级冷却, 于是 fallback 链会在同一次请求里继续试该组其它 176 个模型, 每个都
     撞一次同样的墙, 直到 180s 总时限耗尽(实测 30 次尝试)。
-    这里只在「组内单凭证」时升级为组级跳过: 多凭证意味着多账号, 兄弟 key 可能还有额度,
-    不能一起打死。纯请求内标记, 不落配置、不影响后续请求。
+    这里只在「组内单凭证」时升级为组级: 多凭证意味着多账号, 兄弟 key 可能还有额度,
+    不能一起打死。
+
+    2026-12-06: 除了本请求内跳过, 还把组饱和写进冷却表, 让**后续请求**也直接跳过。
+    之前只在内存 set 里, 跨请求完全无效 —— 下一个请求照样从组头开始一个个撞。
     """
     try:
         thr = int(CFG.get("saturation_retry_after_sec", 300) or 300)
@@ -646,10 +679,38 @@ def _mark_saturation(g, retry_after, saturated_groups):
     except Exception:
         return False
     saturated_groups.add(g["name"])
+    ttl = _sat_ttl_sec(retry_after)
+    CD.set(_sat_key(g["name"]), ttl,
+           "group-saturated (upstream Retry-After=%ss)" % int(retry_after or 0))
     if LOG:
-        LOG.info("group-saturated %s (Retry-After %ds) -> skip rest of group this request",
-                 g["name"], retry_after)
+        LOG.info("group-saturated %s (Retry-After %ds) -> skip rest of group, "
+                 "group cooled %ds for later requests", g["name"], retry_after, ttl)
     return True
+
+def _pool_retry_after_sec(cands, default=30, cap=900):
+    """池子全冷时估算"最早有成员恢复"还有多少秒, 用于 Retry-After 响应头。
+
+    客户端 (Claude Code / Cline / WorkBuddy) 只认这个头; 没有头它们会立刻重试,
+    每次重试又走一遍候选链, 把拥塞放大一圈。cap 取 15 分钟: 再长客户端会直接判定
+    任务失败, 不如让它 15 分钟后带着新的池子状态再试一次。
+    """
+    try:
+        keys = [member_key((m.get("_group") or {}).get("name", ""),
+                           m.get("model"), m.get("_key_id"))
+                for m in (cands or [])]
+        # 组级饱和也要算进来: 整组被冷却时成员键都还没到期, 但组键有明确恢复时间,
+        # 不带上的话客户端只会拿到默认 30s, 醒来发现还是全冷。
+        for m in (cands or []):
+            _gn = (m.get("_group") or {}).get("name")
+            if _gn:
+                keys.append(_sat_key(_gn))
+        e = CD.earliest(keys)
+        if e:
+            return max(1, min(int(cap), int(e[1] - time.monotonic()) + 1))
+    except Exception:
+        pass
+    return max(1, int(default))
+
 
 def _group_rpm_acquire(gname):
     """组级令牌桶限速. 返回 (ok, retry_after_sec). 未配置 rpm(=0) 默认放行。
@@ -756,7 +817,7 @@ def _slim_schema(o):
     return o
 
 
-def _fit_local_payload(payload, limit):
+def _fit_local_payload(payload, limit, agent=False):
     """把请求压到 limit (输入 token 预算) 以内, 就地修改 payload。
 
     逐级降级, 每次都重新估算, 一旦进入预算立即停止:
@@ -784,6 +845,11 @@ def _fit_local_payload(payload, limit):
         payload["tools"] = _slim_schema(payload["tools"])
         info.append("tools-slim")
         if _payload_input_tokens(payload) > limit:
+            if agent:
+                # 编码 agent 的工具是唯一动作通道: 静默丢掉 tools, 模型会"看起来
+                # 只是不调工具", 客户端等一个永远不会来的 tool_use。明确报错更好。
+                info.append("tools-required")
+                return info
             payload.pop("tools", None)
             payload.pop("tool_choice", None)
             payload.pop("parallel_tool_calls", None)
@@ -931,7 +997,11 @@ def is_temperature_error(status, body):
 def post_chat(url, headers, payload, timeout, mk=None):
     """真实 chat 请求发送: 遇到 temperature 类 400 时, 若请求带了非 1 的 temperature,
     自动用 temperature=1 重试一次(不动原始 payload)。仅此一种 self-heal, 其它错误原样返回。
-    返回 3 元组 (status, body, extra_headers), 与 http_post_json 完全兼容。"""
+    返回 3 元组 (status, body, extra_headers), 与 http_post_json 完全兼容。
+
+    注意: 本函数不做网络层重试(单成员只发一次)。同一成员的 47s 耗时来自
+    「组内串行锁等待 + 45s 读超时」, 不是内层重试; 换成员由外层 fallback 负责。
+    """
     status, body, extra = http_post_json(url, headers, payload, timeout, mk=mk)
     if is_temperature_error(status, body) and isinstance(payload, dict):
         cur = payload.get("temperature")
@@ -2183,6 +2253,13 @@ def _handle_chat_raw(payload, handler=None):
     timeout = CFG.get("request_timeout_sec", 60)
     max_req = int(CFG.get("max_request_sec", 180))
     _deadline = time.monotonic() + max_req
+    # 编码 agent 标记 (_eg_harness): 只在本进程内使用, 转发前必须剥掉。
+    # 它的作用只有一个 —— 工具块被压缩策略丢掉时要明确报错, 而不是让 agent
+    # 以为"模型这一轮没想调工具"。
+    _agent_req = bool((payload or {}).get("_eg_harness"))
+    if _agent_req:
+        payload = dict(payload)
+        payload.pop("_eg_harness", None)
     client_gone = [False]
     timed_out = [False]
 
@@ -2252,9 +2329,17 @@ def _handle_chat_raw(payload, handler=None):
         _lim0 = int((_ex0 or {}).get("_group", {}).get("max_prompt_tokens") or 0)
         if _lim0 > 0:
             payload = dict(payload)
-            _a0 = _fit_local_payload(payload, _lim0)
+            _a0 = _fit_local_payload(payload, _lim0, agent=_agent_req)
             if LOG and _a0:
                 LOG.info("CTX_FIT(pre) %s limit=%d acts=%s", _um0, _lim0, ",".join(_a0))
+            if "tools-required" in _a0:
+                # 点名的本地模型窗口装不下工具声明, 而调用方是编码 agent:
+                # 丢工具等于让它失去手脚, 只能明确拒绝并说明怎么自救。
+                return 400, {"error": {
+                    "message": "model %s 的上下文窗口装不下请求里的工具声明 "
+                               "(max_prompt_tokens=%d); 请改用 auto 让网关挑一个"
+                               "能装下的成员, 或减少历史/工具数量" % (_um0, _lim0),
+                    "type": "invalid_request", "code": "tools_required"}}, None
 
     # A1: 估算请求上下文 token 数(无 tokenizer 依赖, 偏保守高估, 避免漏筛导致上游静默截断)
     est_tokens = estimate_tokens(payload)
@@ -2583,6 +2668,12 @@ def _handle_chat_raw(payload, handler=None):
         if g["name"] in fault_skip_groups:
             attempts_log.append((mk, "sibling-skip (group upstream-fault this request)", None))
             continue
+        # 跨请求: 之前某个请求把本组标成饱和(CD 里 组::*::*), 这里整组跳过。
+        # 没有这一步, "组饱和"只活在单个请求的内存 set 里, 下一个请求照样从头撞。
+        if g["name"] not in saturated_groups and not CD.available(_sat_key(g["name"])):
+            saturated_groups.add(g["name"])
+            if LOG:
+                LOG.info("group-cooled %s (saturation recorded by an earlier request)", g["name"])
         # 同请求内: 上游要求等很久(如 UnoRouter 的 1800s) -> 本组其余成员直接跳过
         if g["name"] in saturated_groups:
             attempts_log.append((mk, "group-saturated (upstream asked a long retry-after)", None))
@@ -2764,6 +2855,8 @@ def _handle_chat_raw(payload, handler=None):
     # 凭证池组的键(形如 g::model::key_id)永远匹配不上, 导致 earliest 恒 None -> 立即 429。
     all_keys = [member_key(m["_group"]["name"], m["model"], m.get("_key_id"))
                 for m in candidates]
+    # 组级饱和也要参与"最早恢复"计算: 整组被冷却时成员键还没到期, 但组键有明确时间。
+    all_keys += [_sat_key(m["_group"]["name"]) for m in candidates]
     earliest = CD.earliest(all_keys)
     if earliest and CD.until and time.monotonic() < earliest[1] \
             and not (client_gone[0] or timed_out[0]):
@@ -2784,6 +2877,12 @@ def _handle_chat_raw(payload, handler=None):
             if m["_group"].get("skip_siblings_on_ratelimit") and m["_group"]["name"] in ratelimited_groups:
                 continue
             if not CD.available(mk) or m["_key"] is None:
+                continue
+            # 组级跳过必须在"再试一轮"里同样生效: 否则主循环按饱和跳掉的兄弟,
+            # 会在这里被重新捞起来再打一次(实测: 单凭证组 429 后仍打了第二个成员)。
+            if m["_group"]["name"] in saturated_groups or m["_group"]["name"] in fault_skip_groups:
+                continue
+            if not CD.available(_sat_key(m["_group"]["name"])):
                 continue
             if m["_group"]["name"] == "novai" and not _novai_try_charge(mk, attempts_log, novai_charged):
                 continue
@@ -2826,14 +2925,18 @@ def _handle_chat_raw(payload, handler=None):
             LOG.warning("REQUEST DEADLINE exceeded (%ds, %d attempts); abandoning",
                         max_req, len(attempts_log))
         return 504, {"error": {"message": "request exceeded max_request_sec=%d" % max_req,
-                               "code": "deadline_exceeded"}}, None
+                               "code": "deadline_exceeded",
+                               "retry_after_sec": 5}}, None
 
     # 真正全耗尽
     if LOG:
         LOG.warning("ALL MEMBERS EXHAUSTED. attempts=%s", attempts_log)
     detail = {
         "attempts": [{"member": a[0], "status": a[1], "body": a[2]} for a in attempts_log],
+        # 注意: earliest_recovery 是「最早恢复的成员键」(历史字段, 保持原样);
+        # 客户端要的等待秒数在 retry_after_sec / Retry-After 头里。
         "earliest_recovery": earliest[0] if earliest else None,
+        "retry_after_sec": _pool_retry_after_sec(candidates),
         "note": "所有免费成员均不可用(耗尽/冷却). 请手动切换到付费模型."
     }
     return 429, {"error": {"message": "free-pool exhausted", "code": "free_pool_exhausted",
@@ -3027,6 +3130,9 @@ class Handler(BaseHTTPRequestHandler):
         except (ConnectionAbortedError, BrokenPipeError, OSError):
             pass
         except Exception as e:
+            if LOG:
+                # 500 之前只回一句 type+msg, 日志里没有栈, 定位只能靠猜。补全栈。
+                LOG.exception("unhandled 500 on %s %s", self.command, self.path)
             self._send(500, {"error": {"message": "%s: %s" % (type(e).__name__, e)}})
 
     def do_POST(self):
@@ -3043,6 +3149,9 @@ class Handler(BaseHTTPRequestHandler):
         except (ConnectionAbortedError, BrokenPipeError, OSError):
             pass
         except Exception as e:
+            if LOG:
+                # 500 之前只回一句 type+msg, 日志里没有栈, 定位只能靠猜。补全栈。
+                LOG.exception("unhandled 500 on %s %s", self.command, self.path)
             self._send(500, {"error": {"message": "%s: %s" % (type(e).__name__, e)}})
 
     def _eg_send_ctx(self, rctx):
@@ -3053,6 +3162,8 @@ class Handler(BaseHTTPRequestHandler):
         try:
             self.send_response(rctx.status)
             self.send_header("Content-Type", "application/json")
+            if getattr(self, "_eg_harness_name", None):
+                self.send_header("X-EG-Harness", str(self._eg_harness_name))
             for k, v in (rctx.headers or {}).items():
                 self.send_header(k, str(v))
             self.send_header("Content-Length", str(len(data)))
@@ -3076,19 +3187,40 @@ class Handler(BaseHTTPRequestHandler):
 
     def _handle_stream(self, payload):
         """SSE 流式透传: 选定一个可用成员后, 把上游 SSE 逐行实时转发给 WorkBuddy.
-        打开连接前失败可切换下一个成员; 一旦开始写响应头则固定该成员."""
+        打开连接前失败可切换下一个成员; 一旦开始写响应头则固定该成员.
+
+        2026-12-06: 支持「上游是 OpenAI SSE, 客户端要 Anthropic SSE」的实时转换。
+        此前 Anthropic 流式走的是「先拿完整非流式结果, 再一次性包装成 SSE」,
+        客户端要等到整段回答生成完才看到第一个字。现在按块转换, 首字立即下发。
+        """
         timeout = CFG.get("stream_timeout_sec", 25)
+        _agent_req = bool((payload or {}).get("_eg_harness"))
+        if _agent_req:
+            payload = dict(payload)
+            payload.pop("_eg_harness", None)
+        # 输出协议: None=OpenAI 原生透传; "anthropic"=边收边转 Messages SSE
+        _out_proto = getattr(self, "_eg_out_proto", None)
+        _tr = (EG_PROTO.AnthropicStreamTranslator((payload or {}).get("model") or "auto")
+               if _out_proto == "anthropic" else None)
         cooldowns = CFG.get("cooldown_seconds", {})
         rl_cd = cooldowns.get("rate_limited", 60)
         se_cd = cooldowns.get("server_error", 30)
         auth_cd = cooldowns.get("auth_error", 3600)
         timeout_cd = int(cooldowns.get("timeout", max(120, int(se_cd) * 2)) or 120)
+        quota_cd = int(cooldowns.get("quota_exhausted", 1800) or 1800)
         candidates = build_candidates()
         attempts_log = []
+        # 2026-12-06: 流式路径补上总时限。此前流式没有任何 deadline, 池子真耗尽时
+        # 会按 stream_timeout 逐个试完 392 个候选(最坏数小时), 线程被占死。
+        _t0_stream = time.monotonic()
+        max_req_stream = int(CFG.get("max_request_sec", 180) or 180)
         novai_charged = [False]  # 单次请求内对 NovAI 只记账一次
         freetheai_charged = [False]  # 单次请求内对 FreeTheAI 只记账一次
         # 流式路径同样需要「本请求内整组跳过」的容器 (与 _handle_chat_raw 各自独立)
         ratelimited_groups = set()
+        # 上游明确要求等很久(Retry-After 达阈值)时, 本请求内整组跳过。
+        # 此前流式只有成员级冷却, 一个 427 成员的组会逐个撞同一堵墙。
+        saturated_groups = set()
         fault_groups = {}
         fault_skip_groups = set()
         # Round-robin (streaming path): counter 优先, 否则旧 hash
@@ -3134,6 +3266,28 @@ class Handler(BaseHTTPRequestHandler):
             g = m["_group"]
             # 凭证池模式下包含 key_id
             mk = member_key(g["name"], m["model"], m.get("_key_id"))
+            # 总时限必须先于任何上游请求检查: 否则最后一次尝试可以远超上限
+            # (实测 45s 超时 × 4 次 = 207s, 超过 180s 才收尾)。
+            if time.monotonic() - _t0_stream > max_req_stream:
+                if LOG:
+                    LOG.warning("STREAM DEADLINE exceeded (%ds, %d attempts); abandoning",
+                                max_req_stream, len(attempts_log))
+                if ACT and _aid:
+                    ACT.finish_with_keys(_aid, "failed", attempts=attempts_log,
+                                         http_status=504,
+                                         error="stream exceeded max_request_sec",
+                                         attempt_count=len(attempts_log))
+                self._send(504, {"error": {
+                    "message": "request exceeded max_request_sec=%d" % max_req_stream,
+                    "code": "deadline_exceeded"}}, headers={"Retry-After": "5"})
+                return
+            if g["name"] not in saturated_groups and not CD.available(_sat_key(g["name"])):
+                saturated_groups.add(g["name"])
+                if LOG:
+                    LOG.info("group-cooled %s (saturation recorded by an earlier request)", g["name"])
+            if g["name"] in saturated_groups:
+                attempts_log.append((mk, "group-saturated (upstream asked a long retry-after)", None))
+                continue
             if not CD.available(mk):
                 continue
             if g["name"] in ratelimited_groups or g["name"] in fault_skip_groups:
@@ -3160,10 +3314,17 @@ class Handler(BaseHTTPRequestHandler):
             # 否则 llama-server 直接 400。只对配了 max_prompt_tokens 的组生效。
             _slim_lim = int(g.get("max_prompt_tokens") or 0)
             if _slim_lim > 0:
-                _slim_acts = _fit_local_payload(fwd, _slim_lim)
+                _slim_acts = _fit_local_payload(fwd, _slim_lim, agent=_agent_req)
                 if LOG and _slim_acts:
                     LOG.info("CTX_FIT(stream) %s limit=%d acts=%s",
                              m["model"], _slim_lim, ",".join(_slim_acts))
+                if "tools-required" in _slim_acts:
+                    attempts_log.append((mk, "tools-required", None))
+                    self._send(400, {"error": {
+                        "message": "model %s 的窗口装不下工具声明; 请改用 auto 或缩短上下文"
+                                   % m["model"],
+                        "type": "invalid_request", "code": "tools_required"}})
+                    return
             try:
                 data = json.dumps(fwd).encode("utf-8")
                 req = urllib.request.Request(url, data=data, headers=headers, method="POST")
@@ -3176,7 +3337,14 @@ class Handler(BaseHTTPRequestHandler):
                     parsed = json.loads(b)
                 except Exception:
                     parsed = {"_raw": b}
-                if is_auth_error(e.code):
+                if gw_core.is_quota_error(e.code, b):
+                    # 余额/配额头 (403 insufficient_user_quota / 400 Arrearage) 不是"key 无效",
+                    # 先用配额档冷, 不要让 is_auth_error 把它按 1 小时鉴权错处理。
+                    if KEY_STATS:
+                        KEY_STATS.record_failure(mk, "quota_exhausted")
+                    CD.set(mk, quota_cd, f"quota exhausted HTTP{e.code}")
+                    _mark_saturation(g, quota_cd, saturated_groups)
+                elif is_auth_error(e.code):
                     if KEY_STATS:
                         KEY_STATS.record_failure(mk, "auth_error")
                     CD.set(mk, auth_cd, f"auth {e.code}")
@@ -3187,6 +3355,13 @@ class Handler(BaseHTTPRequestHandler):
                     ra = gw_core.get_retry_after(dict(e.headers), rl_cd, parsed)
                     _rsec, _rn = _note_ratelimit_streak(mk, ra, rl_cd)
                     CD.set(mk, _rsec, f"429 HTTP{e.code} x{_rn} -> cool {_rsec}s")
+                    # 2026-12-06: 流式此前不做组级饱和, 427 个成员的组会被逐个撞穿。
+                    _mark_saturation(g, ra, saturated_groups)
+                    # 503 "All providers ... are busy" 这类正文会被 is_rate_limited 的
+                    # "rate limit" 命中, 但它其实是"整个渠道都忙", 本请求内直接跳过该组。
+                    if re.search(r"all\s+providers|channel_failed|are\s+busy",
+                                 json.dumps(parsed, ensure_ascii=False), re.I):
+                        ratelimited_groups.add(g["name"])
                 elif is_model_not_found(e.code, parsed):
                     if KEY_STATS:
                         KEY_STATS.record_failure(mk, "model_not_found")
@@ -3237,13 +3412,47 @@ class Handler(BaseHTTPRequestHandler):
                         getattr(self, "_eg_stream_route", None),
                         resolved=m.get("model"), status=200, served_by=mk).items():
                     self.send_header(_hk, _hv)
+                if getattr(self, "_eg_harness_name", None):
+                    self.send_header("X-EG-Harness", str(self._eg_harness_name))
                 self.end_headers()
+                if _tr is not None:
+                    self.wfile.write(_tr.start())
+                    self.wfile.flush()
                 for line in resp:
-                    self.wfile.write(line)
+                    if _tr is None:
+                        self.wfile.write(line)
+                        self.wfile.flush()
+                        continue
+                    # 只取 data: 行; OpenAI 的 event:/空行 在 Anthropic 侧无意义
+                    try:
+                        _s = line.decode("utf-8", "replace").strip()
+                    except Exception:
+                        continue
+                    if not _s.startswith("data:"):
+                        continue
+                    _ds = _s[5:].strip()
+                    if not _ds or _ds == "[DONE]":
+                        continue
+                    try:
+                        _obj = json.loads(_ds)
+                    except Exception:
+                        continue
+                    _out = _tr.feed(_obj)
+                    if _out:
+                        self.wfile.write(_out)
+                        self.wfile.flush()
+                if _tr is not None:
+                    self.wfile.write(_tr.finish())
                     self.wfile.flush()
             except Exception as e:
                 try:
-                    self.wfile.write(("data: " + json.dumps({"error": {"message": f"stream interrupted: {e}"}}) + "\n\n").encode("utf-8"))
+                    if _tr is not None:
+                        self.wfile.write(_tr._ev("error", {
+                            "type": "error", "error": {
+                                "type": "api_error",
+                                "message": "stream interrupted: %s" % e}}))
+                    else:
+                        self.wfile.write(("data: " + json.dumps({"error": {"message": f"stream interrupted: {e}"}}) + "\n\n").encode("utf-8"))
                     self.wfile.flush()
                 except Exception:
                     pass
@@ -3264,10 +3473,13 @@ class Handler(BaseHTTPRequestHandler):
                                  http_status=429,
                                  error="free-pool exhausted (stream)",
                                  attempt_count=len(attempts_log))
+        _hdr429 = dict(EG_ROUTE.stream_headers(
+            getattr(self, "_eg_stream_route", None), status=429))
+        _hdr429["Retry-After"] = str(_pool_retry_after_sec(candidates))
         self._send(429, {"error": {"message": "free-pool exhausted", "code": "free_pool_exhausted",
-                                    "detail": {"attempts": [{"member": a[0], "status": a[1], "body": a[2]} for a in attempts_log]}}},
-                   headers=EG_ROUTE.stream_headers(
-                       getattr(self, "_eg_stream_route", None), status=429))
+                                    "detail": {"attempts": [{"member": a[0], "status": a[1], "body": a[2]} for a in attempts_log],
+                                               "retry_after_sec": int(_hdr429["Retry-After"])}}},
+                   headers=_hdr429)
 
 def _chat_context(payload, kind="chat"):
     """提取活动追踪要展示的上下文: 模型 / 最后一条用户消息 / 是否流式。"""
@@ -3836,12 +4048,39 @@ def _eg_chat_route(h, ctx):
         h._send(400, {"error": {"message": "invalid json body"}})
         return
     proto = EG_PROTO.detect_protocol(ctx["path"])
+    # 客户端识别 (harness): 此前 core/harnesses 整套代码从未接入主流程。
+    # 这里只用它的两件事: ① 响应头标注 X-EG-Harness; ② 给编码 agent 打开
+    # "工具被压缩策略丢掉时必须明确报错" 的开关。识别不出就按普通客户端走。
+    _hname = None
+    try:
+        _hobj = EG_HARNESS.detect(headers=h.headers, payload=payload, path=ctx["path"])
+        if _hobj is not None:
+            _hname = _hobj.name
+    except Exception:
+        _hname = None
+    h._eg_harness_name = _hname
+    if _hname:
+        payload = dict(payload)
+        payload["_eg_harness"] = _hname
     # 原生 OpenAI 流式: 保持原有 SSE 逐行透传行为 (行为等价), 只附加路由审计响应头
     if proto == "openai" and payload.get("stream"):
         h._eg_stream_route = EG_ROUTE.inspect(
             payload.get("model"), CFG.get("groups", []),
             dead_models=_eg_route_snapshot()["dead_models"])
         h._handle_stream(payload)
+        return
+    # Anthropic 流式: 协议转成 OpenAI 后走同一条流式转发, 边收边转成 Messages
+    # 事件。此前是「先整段生成完, 再一次性包成 SSE」, 首字延迟等于全文生成时间。
+    if proto == "anthropic" and payload.get("stream"):
+        _ap = EG_PROTO.to_openai(payload, "anthropic", ctx["path"])
+        _ap.pop("_eg_protocol", None)
+        if _hname:
+            _ap["_eg_harness"] = _hname
+        h._eg_out_proto = "anthropic"
+        h._eg_stream_route = EG_ROUTE.inspect(
+            _ap.get("model"), CFG.get("groups", []),
+            dead_models=_eg_route_snapshot()["dead_models"])
+        h._handle_stream(_ap)
         return
     # P15: 长输出续写拼接 —— 仅 OpenAI 非流式路径支持；流式/其他协议走原路径，
     # 避免把 SSE 逐行透传语义和多轮合并混在一起。
@@ -3860,6 +4099,15 @@ def _eg_chat_route(h, ctx):
     pipe = get_pipeline("llm", available_fn=_eg_available_models,
                         route_fn=_eg_route_snapshot)
     pipe.run(rctx, _eg_invoke)
+    # 2026-12-06: 429/504 补 Retry-After 头。客户端(Claude Code / Cline / WorkBuddy)
+    # 靠这个头退避; 以前只有 body 里的说明, 它们会立刻重试, 把拥塞放大一圈。
+    try:
+        if int(getattr(rctx, "status", 200) or 200) in (429, 504) and isinstance(rctx.body, dict):
+            _ra = ((rctx.body.get("error") or {}).get("retry_after_sec"))
+            if _ra:
+                rctx.headers.setdefault("Retry-After", str(max(1, int(_ra))))
+    except Exception:
+        pass
     # Anthropic 流式: 用非流式结果包装成 Messages SSE 事件序列
     if proto == "anthropic" and payload.get("stream"):
         h._eg_send_sse(EG_PROTO.anthropic_sse(rctx.body, rctx.model),

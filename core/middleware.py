@@ -79,12 +79,26 @@ class Middleware:
 class ProtocolAdapterMW(Middleware):
     name = "protocol_adapter"
 
+    @staticmethod
+    def _carry_harness(ctx):
+        """to_openai() 会重建 dict, 把网关内部标记 _eg_harness 带过去。
+
+        这个标记只在本进程内用 (控制「工具被丢弃时是否明确报错」),
+        不是客户端字段, 转发前由 handle_chat/_handle_stream 剥掉。
+        """
+        try:
+            if isinstance(ctx.openai_payload, dict) and "_eg_harness" in ctx.payload:
+                ctx.openai_payload.setdefault("_eg_harness", ctx.payload["_eg_harness"])
+        except Exception:
+            pass
+
     def before(self, ctx, invoke):
         ctx.protocol = P.detect_protocol(ctx.path)
         # openai 家族(含 responses)为原生协议, 始终允许, 不受 protocol 开关限制
         if ctx.protocol in ("openai", "responses"):
             ctx.openai_payload = (P.to_openai(ctx.payload, ctx.protocol, ctx.path)
                                   if ctx.protocol == "responses" else dict(ctx.payload))
+            self._carry_harness(ctx)
             ctx.model = ctx.openai_payload.get("model", ctx.model)
             ctx.is_stream = bool(ctx.openai_payload.get("stream"))
             return False
@@ -95,6 +109,7 @@ class ProtocolAdapterMW(Middleware):
             return True
         unified = P.to_openai(ctx.payload, ctx.protocol, ctx.path)
         ctx.openai_payload = unified
+        self._carry_harness(ctx)
         ctx.model = unified.get("model", ctx.model)
         ctx.is_stream = bool(unified.get("stream"))
         BUS.publish("protocol.convert", component=ctx.component,

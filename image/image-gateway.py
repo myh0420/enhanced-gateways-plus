@@ -1102,6 +1102,15 @@ def handle_image(payload):
                 novai_charged_local = [False]
                 for m in cands:
                     g = m["_group"]
+                    # 2026-12-06 修三处 bug:
+                    # ① 原来 here 用的是主循环泄漏出来的 gname/base —— 上一轮结束时
+                    #    指向最后一个组, 于是并发锁锁错组、GET 地址拼到别组 base_url;
+                    # ② `if m.get("kind") or g.get("kind") == "get_binary"` 运算符优先级错了,
+                    #    只要成员带任何 kind 字段(哪怕 "openai")就进 GET 分支;
+                    # ③ base 残留上一组, 已改为按成员重取。
+                    gname = g.get("name")
+                    gbase = (g.get("base_url") or "").rstrip("/")
+                    kind = m.get("kind") or g.get("kind") or "openai"
                     mk = gw_core.member_key(g["name"], m["model"], m.get("_key_id"))
                     if not CD.available(mk):
                         more_attempts.append({"member": mk,
@@ -1134,8 +1143,8 @@ def handle_image(payload):
                         hdrs[hk] = hv
                     start_rtime = time.time()
                     try:
-                        if m.get("kind") or g.get("kind") == "get_binary":
-                            u = _build_get_url(base, ep, m, g, payload, prompt, size, n)
+                        if kind == "get_binary":
+                            u = _build_get_url(gbase, ep, m, g, payload, prompt, size, n)
                             log("retry GET %s", u)
                             if _aid:
                                 ACT.step(_aid, "重试 GET %s" % mk, status="attempt")

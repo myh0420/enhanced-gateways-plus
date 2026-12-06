@@ -675,7 +675,28 @@ def _ra_seconds(num, unit):
     return max(1, min(int(round(val)), 86400))
 
 
+# 上游 Retry-After 的硬上限(秒)。免费池会给出异常值: ovhcloud 曾回 2214574s(约 25 天),
+# 原样采用等于让这个 key 静默死掉一个月, 日志里也看不出是上游乱给。
+# 默认按 24h 封顶(与 body 文案解析原本的 86400 上限一致), 可用 EG_RETRY_AFTER_MAX 覆盖。
+RETRY_AFTER_MAX_SEC = int((os.environ.get("EG_RETRY_AFTER_MAX") or "86400").strip() or 86400)
+
+
 def get_retry_after(headers, default_sec, body=None):
+    """取建议重试等待秒数, 并统一封顶 RETRY_AFTER_MAX_SEC。
+
+    解析规则见 _get_retry_after_impl。封顶只在这一层做, 三个网关 (llm/image/video)
+    拿到的是同一个有界值; 组级饱和与回给客户端的等待时长在各自调用点再收窄。
+    """
+    try:
+        sec = int(_get_retry_after_impl(headers, default_sec, body))
+    except Exception:
+        return default_sec
+    if sec <= 0:
+        return 1
+    return min(sec, max(1, RETRY_AFTER_MAX_SEC))
+
+
+def _get_retry_after_impl(headers, default_sec, body=None):
     """
     取建议重试等待秒数。优先级:
       1. Retry-After 响应头 (大小写不敏感)
