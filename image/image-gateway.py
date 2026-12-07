@@ -967,19 +967,19 @@ def handle_image(payload):
     #  - 未显式指定 (用默认):
     #      · default_model 当前可用(组启用且成员存在) -> 以它为首, 其余可用模型作 fallback 链
     #      · default_model 不可用(如组被禁用/成员缺失) -> 不硬失败, 退化为全可用候选池
+    # 分成 head(首选段) / tail(fallback 段) 两段来构建, 是为了让后面的轮转只能
+    # 在段内进行 —— head 一旦被转到 tail 后面, 「默认模型优先」就名存实亡。
     if explicit_model:
-        cands = build_candidates(model_filter=explicit_model)
+        head = build_candidates(model_filter=explicit_model)
+        tail = []
     else:
-        if default_model and build_candidates(model_filter=default_model):
-            cands = build_candidates(model_filter=default_model)
-        else:
-            cands = build_candidates()
+        head = build_candidates(model_filter=default_model) if default_model else []
+        seen = {c["model"] for c in head}
         # 其余有凭证的可用模型作为 fallback 链 (带参考图时下方会再按 img2img 过滤)
-        seen = {c["model"] for c in cands}
-        extra = [c for c in build_candidates()
-                 if c["model"] not in seen and
-                 bool(c["_group"].get("credentials"))]
-        cands += extra
+        tail = [c for c in build_candidates()
+                if c["model"] not in seen and
+                bool(c["_group"].get("credentials"))]
+    cands = head + tail
 
     # 带参考图时, 任何情况下候选都必须是支持 img2img 的上游,
     # 否则会静默降级到纯文生图、丢掉参考图.
@@ -1006,13 +1006,23 @@ def handle_image(payload):
                          prompt=(str(prompt)[:120] if prompt else ""),
                          candidates=len(cands))
 
-    # Round-robin: counter 优先 (避免相同 prompt 固定打同组), 否则旧 hash
+    # Round-robin: counter 优先 (避免相同 prompt 固定打同组), 否则旧 hash。
+    # 只在段内轮转: head 内部轮转 = 同一模型换 key (模型不变, 优先级不变);
+    # tail 内部轮转 = 换 fallback 起点。绝不把 head 转到 tail 之后 ——
+    # 旧实现旋转整个 cands, 会把在位的默认模型排到后面, 导致它一次都不被试。
     _rr_seed = (str(prompt)[:80] + "||" + str(user_model or "")).encode("utf-8", errors="replace")
-    _rr_offset = gw_core.rotation_offset(len(cands), salt="image:%s" % (user_model or ""))
-    if _rr_offset is None:
-        _rr_offset = int(hashlib.sha256(_rr_seed).hexdigest(), 16) % max(len(cands), 1)
-    if _rr_offset:
-        cands = cands[_rr_offset:] + cands[:_rr_offset]
+
+    def _rotate(seq):
+        if len(seq) < 2:
+            return seq
+        off = gw_core.rotation_offset(len(seq), salt="image:%s" % (user_model or ""))
+        if off is None:
+            off = int(hashlib.sha256(_rr_seed).hexdigest(), 16) % len(seq)
+        return seq[off:] + seq[:off] if off else seq
+
+    head = _rotate(head)
+    tail = _rotate(tail)
+    cands = head + tail
 
     attempts = []
     tried = 0
@@ -1104,13 +1114,10 @@ def handle_image(payload):
                 seen_models = {c["model"] for c in cands}
                 extra = [c for c in extra if c["model"] not in seen_models
                          and bool(c["_group"].get("credentials"))]
-                cands += extra
-                # 同 RR 轮转起始偏移 (counter 优先, 否则旧 hash)
-                rr_off = gw_core.rotation_offset(len(cands), salt="image:%s" % (user_model or ""))
-                if rr_off is None:
-                    rr_off = int(hashlib.sha256(_rr_seed).hexdigest(), 16) % max(len(cands), 1)
-                if rr_off:
-                    cands = cands[rr_off:] + cands[:rr_off]
+                # 只轮转新加入的 fallback 段, 不重排已有候选 ——
+                # 重排整个列表会把默认模型从首位挤走 (与首轮的 _rotate 同理).
+                extra = _rotate(extra)
+                cands = cands + extra
                 new_tried = 0
                 more_attempts = []
                 round_ctx = dict(ctx)

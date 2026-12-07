@@ -269,6 +269,30 @@ def _kill(pid):
         _run(["taskkill", "/f", "/t", "/pid", str(pid)])
 
 
+def _pid_cmdline(pid):
+    """best-effort 取进程命令行 (wmic 在新版 Windows 已移除, 优先用 CIM)。"""
+    if not pid:
+        return ""
+    rc, out = _run(["powershell", "-NoProfile", "-Command",
+                    "(Get-CimInstance Win32_Process -Filter 'ProcessId=%d').CommandLine"
+                    % int(pid)])
+    return " ".join((out or "").split()).lower() if rc == 0 else ""
+
+
+def _pid_looks_like(g, pid):
+    """这个 PID 是不是本网关自己的进程?
+
+    PID 会被复用, 旧 Pid 文件 (或 netstat 读到的父进程) 可能早已指向别人的进程。
+    直接 taskkill 会误杀, 所以杀之前要求命令行里能看到网关目录或脚本名。
+    """
+    line = _pid_cmdline(pid)
+    if not line:
+        return False
+    marker_dir = os.path.join(GATEWAYS_DIR, g["dir"]).replace("\\", "/").lower()
+    return (marker_dir in line.replace("\\", "/")
+            or g["script"].lower() in line)
+
+
 def _pids_by_title(title):
     """返回窗口标题精确匹配 title 的进程 PID 列表 (覆盖经 bat 启动、带自重启循环的实例)。"""
     if not title:
@@ -308,11 +332,20 @@ def _write_pidfile(g, pid):
 
 
 def _read_pidfile(g):
+    """读 PID 文件; 里面记的进程已经不在就直接返回 None 并清掉文件。
+
+    旧文件可能停留在几周前的 PID 上 (例如网关是用 bat / 守护进程拉起的, 面板从未
+    写过它), 而 PID 又会被复用 —— 留着只会在 Stop 时误杀别人。
+    """
     try:
         with open(_pidfile(g), "r") as f:
-            return int(f.read().strip())
+            pid = int((f.read() or "").strip() or 0)
     except Exception:
         return None
+    if not pid or not _pid_alive(pid):
+        _remove_pidfile(g)
+        return None
+    return pid
 
 
 def _remove_pidfile(g):
@@ -416,6 +449,7 @@ def stop_gateway(g):
     """停止网关: 写哨兵文件(让重启循环 bat 退出) + PID 文件 + 窗口标题(兜底 bat 实例)
     + netstat 兜底, 多重杀树确保彻底停掉, 不再受重启循环干扰。"""
     killed = []
+    skipped = []
     seen = set()
 
     def _kill_once(pid):
@@ -431,16 +465,26 @@ def stop_gateway(g):
     except Exception:
         pass
 
-    # 1) 面板直接拉起的 PID 文件
-    _kill_once(_read_pidfile(g))
+    # 1) 面板直接拉起的 PID 文件 (校验它真的是本网关进程, 防 PID 复用误杀)
+    pf = _read_pidfile(g)
+    if pf and _pid_looks_like(g, pf):
+        _kill_once(pf)
     # 2) 窗口标题 (覆盖 启动所有网关.bat 等带重启循环的实例, 连 bat 窗口一起杀)
     for tpid in _pids_by_title(g["title"]):
         _kill_once(tpid)
     # 3) netstat 监听 PID + 其父进程树 (最后兜底)
     lpid = _find_listening_pid(g["port"])
     if lpid:
-        _kill_once(lpid)
-        _kill_once(_parent_pid(lpid))
+        # 只杀确认属于本网关的进程: 端口被别的程序占用时不能顺手把它杀掉,
+        # 而是如实报出来, 由人判断。
+        if _pid_looks_like(g, lpid):
+            _kill_once(lpid)
+            # 父进程只在确认也是本网关时杀 (守护进程 supervise.py 的命令行里也有网关目录)
+            ppid_ = _parent_pid(lpid)
+            if ppid_ and _pid_looks_like(g, ppid_):
+                _kill_once(ppid_)
+        else:
+            skipped.append({"pid": lpid, "reason": "占用端口但命令行不是本网关"})
     _remove_pidfile(g)
     time.sleep(1.5)
     # 清掉哨兵, 避免下次 start 误判
@@ -450,7 +494,7 @@ def stop_gateway(g):
         pass
     still = _check_listening(g["port"])
     stopped = not still
-    return {"ok": stopped, "killed": killed, "title": g["title"],
+    return {"ok": stopped, "killed": killed, "skipped": skipped, "title": g["title"],
             "stopped": stopped, "still_listening": still}
 
 
