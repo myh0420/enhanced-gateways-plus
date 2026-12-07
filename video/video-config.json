@@ -147,6 +147,8 @@
       "_note": "Agnes agnes-video-2.5-flash: 免费但队列常满(503 video_queue_full). 提交 POST /videos, 轮询 GET /agnesapi?video_id=. 正确参数: mode=text、seconds 传字符串、size=720P.",
       "shared_daily_limit": 0,
       "base_url": "https://apihub.agnes-ai.com/v1",
+      "base_urls": ["https://apihub.agnes-ai.com/v1", "https://apihub.agnes-ai.cn/v1"],
+      "host_guard": {"enabled": true, "probe_ttl_sec": 60, "probe_timeout_sec": 2.5},
       "endpoint": "/videos",
       "api_key_env": "AGNES_API_KEY",
       "credentials": [

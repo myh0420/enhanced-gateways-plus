@@ -97,6 +97,8 @@
       "name": "agnes",
       "shared_daily_limit": 0,
       "base_url": "https://apihub.agnes-ai.com/v1",
+      "base_urls": ["https://apihub.agnes-ai.com/v1", "https://apihub.agnes-ai.cn/v1"],
+      "host_guard": {"enabled": true, "probe_ttl_sec": 60, "probe_timeout_sec": 2.5},
       "request_timeout_sec": 120,
       "credentials": [
         {

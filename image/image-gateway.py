@@ -41,6 +41,7 @@ if _SHARED_DIR not in sys.path:
 import gw_core
 import imgshrink          # 参考图压缩 (与视频网关共用 shared/imgshrink.py)
 import async_push as AP   # 异步任务 + 主动回调 (与视频网关共用 shared/async_push.py)
+import host_guard         # 主备域名守卫 (agnes 主域名被阻断时自动切备用)
 gw_core.set_base_dir(_HERE)          # 配置/输出/日志都落在本网关目录
 
 # ---- NovAI 跨网关每日免费额度 (文本 + 图片共享 10/天) ----
@@ -1392,6 +1393,15 @@ def main():
     # Enhanced: 端口可配置化 (env > enhanced-config.json > 默认), 写回 CFG 保证一致
     EG.bootstrap_port("image", CFG)
     LOG = gw_core.init_log("image-gateway", CFG.get("log_path"))
+
+    # 主备域名守卫: 组上配了 base_urls 才生效 (agnes 国际站主/备两域名)。
+    # 只改内存里的 base_url, 不写回配置文件。
+    try:
+        host_guard.set_logger(LOG.info)
+        host_guard.apply_all(CFG)
+        host_guard.start_watcher(lambda: CFG)
+    except Exception as _e:
+        print("[host_guard] 初始化跳过: %r" % (_e,))
 
     host = CFG.get("host", "127.0.0.1")
     port = int(CFG.get("port", 8798))

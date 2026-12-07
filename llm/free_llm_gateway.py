@@ -50,6 +50,7 @@ import capability_route as CAPROUTE  # P14: 按输出需求自动选模型（aut
 import continuation as CONT  # P15: 长输出续写拼接（X-EG-Long-Output）
 import need_estimate as NEED_EST  # P16: 按调用方内容预估 need（仅用于选模型，不改上游）
 import need_estimate as NEED_EST  # P16: 按调用方内容预估合理 need（只用于选模型/预筛）
+import host_guard  # 主备域名守卫 (agnes 主域名被阻断时自动切备用)
 
 # ---- 活动追踪: 供控制面板实时查看「正在处理什么 / 每一步发生了什么」----
 try:
@@ -3803,6 +3804,14 @@ def main():
     # 重新加载 (确保 CFG 已是最新)
     load_config()
     LOG = _init_log()
+    # 主备域名守卫: 组上配了 base_urls 才生效 (agnes 国际站主/备两域名)。
+    # 只改内存里的 base_url, 不写回配置文件, 避免把一次临时故障固化成本机配置差异。
+    try:
+        host_guard.set_logger(LOG.info)
+        host_guard.apply_all(CFG)
+        host_guard.start_watcher(lambda: CFG)
+    except Exception as _e:
+        print("[host_guard] 初始化跳过: %r" % (_e,))
     USG = UsageState(CFG.get("usage_state_path", os.path.join(BASE_DIR, "usage-state.json")))
     # P0-1: 初始化 per-key 统计
     KEY_STATS = KeyStats(os.path.join(BASE_DIR, "key-stats.json"))
