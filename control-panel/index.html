@@ -40,7 +40,7 @@
   .qcal .cell.l2{background:#1f4a6e;color:#dff0ff}
   .qcal .cell.l3{background:#7a4b16;color:#ffe8c2}
   .qcal .cell.l4{background:#7d2320;color:#ffd9d6}
-  .qcal .foot{font-size:11px;color:var(--sub);margin-top:6px}
+  .qcal .foot{grid-column:1/-1;font-size:11px;color:var(--sub);margin-top:6px}
   .qcard{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:13px 15px}
   .qcard .t{display:flex;justify-content:space-between;font-size:13px;margin-bottom:7px}
   .bar{height:8px;background:var(--panel2);border-radius:5px;overflow:hidden}
@@ -181,7 +181,7 @@
   .enhbox{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:10px}
   .enhcard{background:var(--panel);border:1px solid var(--line);border-radius:9px;padding:11px 13px;font-size:12.5px}
   .enhcard .k{color:var(--sub);font-size:11.5px;margin-bottom:4px}
-  .enhcard .v{font-size:14px;font-weight:600;word-break:break-all}
+  .enhcard .v{font-size:14px;font-weight:600;word-break:normal;overflow-wrap:anywhere}
   .statusrow{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
   .evrow{font:12px/1.5 Consolas,Menlo,monospace;padding:5px 8px;
     border-bottom:1px solid var(--line);color:var(--sub)}
@@ -445,7 +445,12 @@ function renderCards(gws){
     const box=document.getElementById('cardbox-'+g.name);
     if(!box)return;
     const st=g.status||{}, on=g.listening;
-    const members=st.total_members!=null?String(st.total_members):"-";
+    // LLM 网关的 /status 没有 total_members, 只有每组 members_total; 这里补一次求和,
+    // 否则卡片上永远显示 "成员 -"。
+    let memberN=st.total_members;
+    if(memberN==null&&Array.isArray(st.groups))
+      memberN=st.groups.reduce((s,x)=>s+(Number(x.members_total)||0),0);
+    const members=memberN!=null?String(memberN):"-";
     const kr=(st.groups||[]).filter(x=>x.key_ready).length;
     const grpN=(st.groups||[]).length;
     box.innerHTML=`
@@ -473,7 +478,8 @@ function renderCards(gws){
         <span style="color:${g.listening?'var(--green)':'var(--red)'}">${g.listening?'● 在线':'○ 离线'}</span></div>
       <div class="meta">端口 <b>${g.port}</b> · ${g.name==='tts'
         ?'引擎 <b>'+((g.status&&g.status.engine_chain)||[]).length+'</b>'
-        :'成员 <b>'+((g.status&&g.status.total_members)||'-')+'</b>'}</div>
+        :'成员 <b>'+((g.status&&(g.status.total_members!=null?g.status.total_members:
+            (g.status.groups||[]).reduce((s,x)=>s+(Number(x.members_total)||0),0)))||'-')+'</b>'}</div>
       <div class="bar" style="margin-top:8px"><i style="width:${g.listening?100:0}%;background:${g.listening?'var(--green)':'var(--red)'}"></i></div>
     </div>`).join("");
 }
