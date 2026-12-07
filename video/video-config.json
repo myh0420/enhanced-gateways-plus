@@ -272,7 +272,7 @@
       "members": [
         {
           "model": "agnes-video-2.5-flash",
-          "order": 1,
+          "order": 100,
           "seconds": {
             "min": 4,
             "max": 12

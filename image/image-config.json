@@ -161,8 +161,15 @@
       "name": "agnes-image",
       "shared_daily_limit": 0,
       "base_url": "https://apihub.agnes-ai.com/v1",
-      "base_urls": ["https://apihub.agnes-ai.com/v1", "https://apihub.agnes-ai.cn/v1"],
-      "host_guard": {"enabled": true, "probe_ttl_sec": 60, "probe_timeout_sec": 2.5},
+      "base_urls": [
+        "https://apihub.agnes-ai.com/v1",
+        "https://apihub.agnes-ai.cn/v1"
+      ],
+      "host_guard": {
+        "enabled": true,
+        "probe_ttl_sec": 60,
+        "probe_timeout_sec": 2.5
+      },
       "endpoint": "/images/generations",
       "api_key_env": "AGNES_API_KEY",
       "img2img": {
@@ -293,7 +300,7 @@
       "members": [
         {
           "model": "agnes-image-2.5-flash",
-          "order": 1,
+          "order": 100,
           "supports_size": true,
           "supports_response_format": false,
           "sizes": [
@@ -311,7 +318,7 @@
         },
         {
           "model": "agnes-image-2.1-flash",
-          "order": 2,
+          "order": 101,
           "supports_size": true,
           "supports_response_format": false,
           "sizes": [
