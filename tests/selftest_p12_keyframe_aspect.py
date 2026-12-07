@@ -136,11 +136,12 @@ def main():
     out = v.normalize_video_params({"prompt": "x", "mode": "keyframe", "aspect_ratio": "16:9"}, on)
     check("J 显式 keyframe 无图也剥", "aspect_ratio" not in out, out)
 
-    # K 真实配置：只有 agnes-video 开启
+    # K 真实配置：两个 Agnes 端点(国际站 / 国内站)都开启
     cfg = json.load(open(os.path.join(ROOT, "video", "video-config.json"), encoding="utf-8"))
     enabled = [g["name"] for g in cfg.get("groups", [])
                if g.get("keyframe_drop_aspect_ratio")]
-    check("K 真实配置只开 agnes-video", enabled == ["agnes-video"], enabled)
+    check("K 真实配置开了 agnes-video 与 agnes-cn-video",
+          enabled == ["agnes-video", "agnes-cn-video"], enabled)
 
     # L 显式 text/reference 的互斥清理仍生效，不能因为提前收图就漏图
     out = v.normalize_video_params(

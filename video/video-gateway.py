@@ -893,229 +893,215 @@ def submit_video(payload):
     submitted_total = 0   # 真正向上游发过 POST 的次数 (含重试轮), 用于区分"全冷却"与"真的都试过了"
     novai_charged = [False]  # 单次请求内对 NovAI 只记账一次 (视频单独 5/天)
 
-    # 同一 (组, 模型) 下的全部凭证 —— 队列满重试时据此轮换 key。
-    # 以前 qf_retry 次重试全砸在同一把 key 上 (实测 4 次都是 k0, 第二把 key
-    # 一次都没被试过), 等于把"4 次机会"浪费成"1 把 key 抽 4 次"。
-    _keymap = {}
+    # 候选按组归拢 (2026-12-08)。build_candidates 的排序是 (成员 order, key_id, model),
+    # 于是同一个 key 序号会跨组交错: g1k0, g2k0, g1k1, g2k1。队满重试要的是
+    # "这个组的 key 全试完再换下一组", 所以按"组首次出现的次序"做一次稳定排序:
+    # 组内仍保持原来的 order/key 顺序, 组的先后(点名模型在前)也不变。
+    _gorder = {}
     for _c in cands:
-        _keymap.setdefault((_c["_group"].get("name"), _c["model"]), []).append(_c)
-    _pair_done = set()   # 已被上面某把 key 的轮换统一处理过的 (组, 模型)
+        _gorder.setdefault(_c["_group"].get("name"), len(_gorder))
+    cands.sort(key=lambda c: _gorder[c["_group"].get("name")])
 
-    for m in cands:
-        g = m["_group"]
-        _pair = (g.get("name"), m.get("model"))
-        if _pair in _pair_done:
-            continue
-        mk = gw_core.member_key(g["name"], m["model"], m.get("_key_id"))
-        if not CD.available(mk):
-            # 冷却中属于「暂时忙」，不是配额耗尽。此前这一条缺 transient 标记，
-            # all_congested 判定为 False → 整个请求被回成 429 insufficient_quota
-            # 「所有视频上游均不可用 (已尝试 0 个)」，上游其实只是 120s 冷却。
-            attempts.append({"member": mk, "status": "cooldown",
-                             "error": "cooldown",
-                             "transient": True,
-                             "retry_in": round(CD.remaining(mk)),
-                             "reason": CD.reason.get(mk, "")})
-            continue
+    # 队满重试按"轮"走, 不按"组"死磕 (2026-12-08)。
+    # 旧逻辑把同一个 (组, 模型) 的几把 key 当成一个小轮回, 在这一组里原地等
+    # 30/60/120 秒, 把 240s 提交预算全烧在第一个组上: 实测国内站两把 key 都 503 之后,
+    # 还要再等 180 秒才轮到国际站, 整段 3m33s 才失败 —— 而另一组可能当时就有空位。
+    # 现在: 一轮 = 按候选顺序把每个组、每把 key 各试一次(组内 key 全部试完才换下一组);
+    # 一轮全满才等一次, 等完整轮重来。多一个组的意义就是"这组满了立刻换下一组",
+    # 而不是"在这一组再等等看"。
+    _qf_rounds = qf_retry + 1
 
-        tried += 1
-        submitted_total += 1
-        # NovAI 视频组: 单独每日 5 次额度
-        if g["name"] == "novai-video" and not novai_charged[0]:
-            ok, qmsg, _u, _l = NOVAI.reserve("video")
-            if not ok:
-                attempts.append({"member": mk, "status": "novai_quota",
-                                 "error": qmsg, "transient": False})
-                CD.set(mk, 1800, "novai daily quota exhausted")
-                continue
-            novai_charged[0] = True
-        base = g.get("base_url", "").rstrip("/")
-        ep = m.get("endpoint") or g.get("endpoint") or "/videos"
-        if not ep.startswith("/"):
-            ep = "/" + ep
-        url = base + ep
+    def _qf_busy(mkey):
+        """该 key 的冷却是不是只是"队满排着"。队满冷却在本次请求的重试轮里放行,
+        否则第二轮开始所有 key 都还在 120s 冷却里, 会一轮都发不出去。"""
+        reason = (CD.reason.get(mkey) or "")
+        return reason.startswith("queue full") or reason.startswith("retry queue_full")
 
-        fwd = normalize_video_params(payload, m)
+    for _rnd in range(_qf_rounds):
+        if _rnd > 0:
+            _next_w = qf_wait * (2 ** (_rnd - 1))
+            if _qf_budget and (time.time() - _req_t0 + _next_w) > _qf_budget:
+                log("队满提交预算 %ds 已用 %.0fs, 再等 %ds 会超支, 收手回真实状态",
+                    _qf_budget, time.time() - _req_t0, _next_w)
+                break
+            if _wait_cap >= 30 and (time.time() - _req_t0 + _next_w) > _wait_cap:
+                log("调用方 wait=%ds 不足, 放弃第 %d/%d 轮 (已用 %.0fs)",
+                    _wait_cap, _rnd, qf_retry, time.time() - _req_t0)
+                break
+            log("所有组都排着, 等待 %ds 后整轮重试 (%d/%d)", _next_w, _rnd, qf_retry)
+            time.sleep(_next_w)
 
-        # B: 限制维度硬筛 —— 时长/分辨率超出模型上限则跳过(不发请求)
-        _ms = int(m.get("max_seconds", 0) or 0)
-        if _ms > 0 and int(fwd.get("seconds", 0) or 0) > _ms:
-            attempts.append({"member": mk, "status": "duration_exceeds",
-                             "error": "request %ss exceeds model max_seconds %d"
-                                      % (fwd.get("seconds"), _ms), "transient": False})
-            continue
-        _mp = int(m.get("max_pixels", 0) or 0)
-        if _mp > 0:
-            _px = gw_core.parse_size_pixels(fwd.get("_size_pixel") or fwd.get("size") or "")[2]
-            if _px > _mp:
-                attempts.append({"member": mk, "status": "size_exceeds",
-                                 "error": "request %s exceeds model max_pixels %d"
-                                          % (fwd.get("_size_pixel"), _mp), "transient": False})
+        _round_tried = 0
+        for m in cands:
+            g = m["_group"]
+            mk = gw_core.member_key(g["name"], m["model"], m.get("_key_id"))
+            if not (CD.available(mk) or (_rnd > 0 and _qf_busy(mk))):
+                if _rnd == 0:
+                    # 冷却中属于「暂时忙」，不是配额耗尽。此前这一条缺 transient 标记，
+                    # all_congested 判定为 False → 整个请求被回成 429 insufficient_quota
+                    # 「所有视频上游均不可用 (已尝试 0 个)」，上游其实只是 120s 冷却。
+                    attempts.append({"member": mk, "status": "cooldown",
+                                     "error": "cooldown",
+                                     "transient": True,
+                                     "retry_in": round(CD.remaining(mk)),
+                                     "reason": CD.reason.get(mk, "")})
                 continue
 
-        # 提交: 视频上游排队是常态, 队列满时按配置等待后重试。
-        # 多把 key 时逐次轮换 (k0 -> k1 -> k0 ...), 单把 key 时就是原地重试。
-        _sibs = [c for c in (_keymap.get(_pair) or [m])
-                 if CD.available(gw_core.member_key(g["name"], m["model"],
-                                                    c.get("_key_id")))]
-        if not _sibs:
-            _sibs = [m]
-        _nkey = len(_sibs)
-        _used = m
-        _mk_used = mk
-        _capped = False
-        _next_w = 0
-        for submit_try in range(qf_retry + 1):
-            _used = _sibs[submit_try % _nkey]
-            _mk_used = gw_core.member_key(g["name"], m["model"], _used.get("_key_id"))
-            if submit_try > 0:
-                # 退避递增 30 -> 60 -> 120 (再往上按 2 倍, 但始终不越过提交预算),
-                # 比固定 30s 更契合"队列是慢慢散的": 早段快速试探, 后段少打扰上游。
-                _next_w = qf_wait * (2 ** (submit_try - 1))
-                if _qf_budget and (time.time() - _req_t0 + _next_w) > _qf_budget:
-                    log("队满提交预算 %ds 已用 %.0fs, 再等 %ds 会超支, 收手回真实状态",
-                        _qf_budget, time.time() - _req_t0, _next_w)
-                    _capped = True
-                    break
-                if _wait_cap >= 30 and (time.time() - _req_t0 + _next_w) > _wait_cap:
-                    # 调用方显式给了预算, 且这一轮会超出: 收手, 把真实状态回给它
-                    log("调用方 wait=%ds 不足, 放弃第 %d/%d 次队满重试 (已用 %.0fs)",
-                        _wait_cap, submit_try, qf_retry, time.time() - _req_t0)
-                    _capped = True
-                    break
-                log("上游队列满, 等待 %ds 后第 %d/%d 次重试 %s",
-                    _next_w, submit_try, qf_retry, _mk_used)
-                time.sleep(_next_w)
+            tried += 1
+            # NovAI 视频组: 单独每日 5 次额度
+            if g["name"] == "novai-video" and not novai_charged[0]:
+                ok, qmsg, _u, _l = NOVAI.reserve("video")
+                if not ok:
+                    if _rnd == 0:
+                        attempts.append({"member": mk, "status": "novai_quota",
+                                         "error": qmsg, "transient": False})
+                    CD.set(mk, 1800, "novai daily quota exhausted")
+                    continue
+                novai_charged[0] = True
+            base = g.get("base_url", "").rstrip("/")
+            ep = m.get("endpoint") or g.get("endpoint") or "/videos"
+            if not ep.startswith("/"):
+                ep = "/" + ep
+            url = base + ep
+
+            fwd = normalize_video_params(payload, m)
+
+            # B: 限制维度硬筛 —— 时长/分辨率超出模型上限则跳过(不发请求)
+            _ms = int(m.get("max_seconds", 0) or 0)
+            if _ms > 0 and int(fwd.get("seconds", 0) or 0) > _ms:
+                if _rnd == 0:
+                    attempts.append({"member": mk, "status": "duration_exceeds",
+                                     "error": "request %ss exceeds model max_seconds %d"
+                                              % (fwd.get("seconds"), _ms), "transient": False})
+                continue
+            _mp = int(m.get("max_pixels", 0) or 0)
+            if _mp > 0:
+                _px = gw_core.parse_size_pixels(fwd.get("_size_pixel") or fwd.get("size") or "")[2]
+                if _px > _mp:
+                    if _rnd == 0:
+                        attempts.append({"member": mk, "status": "size_exceeds",
+                                         "error": "request %s exceeds model max_pixels %d"
+                                                  % (fwd.get("_size_pixel"), _mp), "transient": False})
+                    continue
+
             _hdrs = {"Content-Type": "application/json"}
-            if _used.get("_key"):
-                _hdrs["Authorization"] = "Bearer " + str(_used["_key"])
+            if m.get("_key"):
+                _hdrs["Authorization"] = "Bearer " + str(m["_key"])
             for hk, hv in (g.get("extra_headers") or {}).items():
                 _hdrs[hk] = hv
             if _aid:
-                ACT.step(_aid, "尝试 %s" % _mk_used, status="attempt")
+                ACT.step(_aid, "尝试 %s" % mk, status="attempt")
             started = time.time()
             with _group_lock(g.get("name")):
                 status, body, resp_headers = gw_core.http_post_json(
                     url, _hdrs, fwd, timeout=timeout)
             cost = round(time.time() - started, 2)
+            _round_tried += 1
+            submitted_total += 1
+
             if status == 200:
-                break
-            if gw_core.is_queue_full(status, body) and submit_try < qf_retry:
+                try:
+                    data = json.loads(body)
+                except Exception:
+                    data = {}
+
+                # 上游可能直接给 url, 也可能给 video_id 走异步
+                vid_url = (data.get("url")
+                           or (data.get("data") or [{}])[0].get("url")
+                           if isinstance(data.get("data"), list) else data.get("url"))
+                upstream_id = data.get("video_id") or data.get("id") or data.get("task_id")
+
+                task = _new_task(payload, m)
+                task["attempts"] = attempts
+                task["upstream_task_id"] = upstream_id
+                task["_activity_id"] = _aid
+                _update_task(task["id"], upstream_task_id=upstream_id)
+
+                if vid_url:
+                    _update_task(task["id"], status="processing",
+                                 upstream_url=vid_url, progress=50)
+                    _finish_video(task, vid_url)
+                else:
+                    _update_task(task["id"], status="processing", progress=10)
+
                 if KEY_STATS:
-                    KEY_STATS.record(_mk_used, "queue_full")
-                _retry_in = qf_wait * (2 ** submit_try)
-                attempts.append({"member": _mk_used, "status": status,
-                                 "error": "queue_full", "cost": cost,
-                                 "retry_in": _retry_in, "transient": True,
-                                 "detail": f"等待 {_retry_in}s 后重试"})
-                continue
-            break
-        _pair_done.add(_pair)
-        mk = _mk_used   # 后续失败分类/记账都归到真正发出这次 POST 的那把 key
-        if _capped:
-            # 因 wait 上限提前收手: 上一次 POST 的失败已在循环内记过账了,
-            # 不能再走失败分类 (否则会把没发出去的 key 也算成一次尝试)。
-            continue
+                    KEY_STATS.record(mk, "ok")
+                abbr = gw_core.model_abbr(m)
+                log("SUBMIT OK via %s (%.2fs) task=%s upstream=%s",
+                    mk, cost, task["id"], upstream_id)
 
-        if status == 200:
-            try:
-                data = json.loads(body)
-            except Exception:
-                data = {}
+                if _aid and ACT is not None:
+                    ACT.relabel(_aid, "[%s] %s" % (abbr, m["model"]))
+                return 202, dict(get_task(task["id"])), task
 
-            # 上游可能直接给 url, 也可能给 video_id 走异步
-            vid_url = (data.get("url")
-                       or (data.get("data") or [{}])[0].get("url")
-                       if isinstance(data.get("data"), list) else data.get("url"))
-            upstream_id = data.get("video_id") or data.get("id") or data.get("task_id")
-
-            task = _new_task(payload, _used)
-            task["attempts"] = attempts
-            task["upstream_task_id"] = upstream_id
-            task["_activity_id"] = _aid
-            _update_task(task["id"], upstream_task_id=upstream_id)
-
-            if vid_url:
-                _update_task(task["id"], status="processing",
-                             upstream_url=vid_url, progress=50)
-                _finish_video(task, vid_url)
+            # ---- 失败分类 ----
+            snippet = (body or "")[:300]
+            cd_sec = se_cd
+            if gw_core.is_auth_error(status, body):
+                if KEY_STATS:
+                    KEY_STATS.record(mk, "auth_error")
+                cd_sec = auth_cd
+                CD.set(mk, cd_sec, f"auth {status}")
+                kind = "auth_error"
+            elif gw_core.is_queue_full(status, body):
+                if KEY_STATS:
+                    KEY_STATS.record(mk, "queue_full")
+                cd_sec = qf_cd
+                CD.set(mk, cd_sec, f"queue full {status}")
+                kind = "queue_full"
+            elif gw_core.is_rate_limited(status, body):
+                if KEY_STATS:
+                    KEY_STATS.record(mk, "rate_limited")
+                cd_sec = gw_core.get_retry_after(resp_headers, rl_cd, body)
+                CD.set(mk, cd_sec, f"rate limited {status}")
+                kind = "rate_limited"
+            elif gw_core.is_model_not_found(status, body):
+                if KEY_STATS:
+                    KEY_STATS.record(mk, "model_not_found")
+                cd_sec = 1800
+                CD.set(mk, cd_sec, f"model not found {status}")
+                kind = "model_not_found"
+            elif gw_core.is_server_error(status):
+                if KEY_STATS:
+                    KEY_STATS.record(mk, "server_error")
+                cd_sec = se_cd
+                CD.set(mk, cd_sec, f"server error {status}")
+                kind = "server_error"
+            elif 400 <= status < 500:
+                # 4xx 客户端/合同错误 (参数写错、未带参考帧、mode 不被接受…): 硬错,
+                # 不是"上游忙"。以前落进 else 被当成 network_error(=瞬时),
+                # 于是: ①整组被冷却 → 后续请求全撞冷却 ②失败语义变成"队列满/稍后重试",
+                # 调用方看到的是"所有上游都在忙"而不是真正的 400 原因。
+                # 冷却只做短暂降噪 (invalid_request, 默认 60s), 不能按小时算。
+                if KEY_STATS:
+                    KEY_STATS.record(mk, "invalid_request")
+                cd_sec = bad_cd
+                CD.set(mk, cd_sec, f"client error {status}")
+                kind = "invalid_request"
             else:
-                _update_task(task["id"], status="processing", progress=10)
+                if KEY_STATS:
+                    KEY_STATS.record(mk, "network_error")
+                cd_sec = se_cd
+                CD.set(mk, cd_sec, f"http {status}")
+                kind = "network_error"
 
-            if KEY_STATS:
-                KEY_STATS.record(mk, "ok")
-            abbr = gw_core.model_abbr(m)
-            log("SUBMIT OK via %s (%.2fs) task=%s upstream=%s",
-                mk, cost, task["id"], upstream_id)
+            if LOG:
+                LOG.warning("SUBMIT FAIL %s (%s, %s, %.2fs): %s",
+                            mk, kind, status, cost, snippet)
+            # transient: 本次失败是否属于「暂时忙」(限流/队列满/5xx/网络抖动)。
+            # 全部失败时据此区分 503(稍后重试) 与 429(真不可用)。
+            attempts.append({"member": mk, "status": status, "error": kind,
+                             "cost": cost, "detail": snippet,
+                             "retry_in": round(cd_sec) if cd_sec else None,
+                             "transient": (
+                                 kind in TRANSIENT_KINDS
+                                 or (status == 0
+                                     and gw_core.is_transient_network(body))
+                             )})
 
-            if _aid and ACT is not None:
-                ACT.relabel(_aid, "[%s] %s" % (abbr, m["model"]))
-            return 202, dict(get_task(task["id"])), task
-
-        # ---- 失败分类 ----
-        snippet = (body or "")[:300]
-        cd_sec = se_cd
-        if gw_core.is_auth_error(status, body):
-            if KEY_STATS:
-                KEY_STATS.record(mk, "auth_error")
-            cd_sec = auth_cd
-            CD.set(mk, cd_sec, f"auth {status}")
-            kind = "auth_error"
-        elif gw_core.is_queue_full(status, body):
-            if KEY_STATS:
-                KEY_STATS.record(mk, "queue_full")
-            cd_sec = qf_cd
-            CD.set(mk, cd_sec, f"queue full {status}")
-            kind = "queue_full"
-        elif gw_core.is_rate_limited(status, body):
-            if KEY_STATS:
-                KEY_STATS.record(mk, "rate_limited")
-            cd_sec = gw_core.get_retry_after(resp_headers, rl_cd, body)
-            CD.set(mk, cd_sec, f"rate limited {status}")
-            kind = "rate_limited"
-        elif gw_core.is_model_not_found(status, body):
-            if KEY_STATS:
-                KEY_STATS.record(mk, "model_not_found")
-            cd_sec = 1800
-            CD.set(mk, cd_sec, f"model not found {status}")
-            kind = "model_not_found"
-        elif gw_core.is_server_error(status):
-            if KEY_STATS:
-                KEY_STATS.record(mk, "server_error")
-            cd_sec = se_cd
-            CD.set(mk, cd_sec, f"server error {status}")
-            kind = "server_error"
-        elif 400 <= status < 500:
-            # 4xx 客户端/合同错误 (参数写错、未带参考帧、mode 不被接受…): 硬错,
-            # 不是"上游忙"。以前落进 else 被当成 network_error(=瞬时),
-            # 于是: ①整组被冷却 → 后续请求全撞冷却 ②失败语义变成"队列满/稍后重试",
-            # 调用方看到的是"所有上游都在忙"而不是真正的 400 原因。
-            # 冷却只做短暂降噪 (invalid_request, 默认 60s), 不能按小时算。
-            if KEY_STATS:
-                KEY_STATS.record(mk, "invalid_request")
-            cd_sec = bad_cd
-            CD.set(mk, cd_sec, f"client error {status}")
-            kind = "invalid_request"
-        else:
-            if KEY_STATS:
-                KEY_STATS.record(mk, "network_error")
-            cd_sec = se_cd
-            CD.set(mk, cd_sec, f"http {status}")
-            kind = "network_error"
-
-        if LOG:
-            LOG.warning("SUBMIT FAIL %s (%s, %s, %.2fs): %s",
-                        mk, kind, status, cost, snippet)
-        # transient: 本次失败是否属于「暂时忙」(限流/队列满/5xx/网络抖动)。
-        # 全部失败时据此区分 503(稍后重试) 与 429(真不可用)。
-        attempts.append({"member": mk, "status": status, "error": kind,
-                         "cost": cost, "detail": snippet,
-                         "retry_in": round(cd_sec) if cd_sec else None,
-                         "transient": (
-                             kind in TRANSIENT_KINDS
-                             or (status == 0
-                                 and gw_core.is_transient_network(body))
-                         )})
+        # 这一轮一个 POST 都没发出去(候选全在非队满冷却里) → 再等也没用
+        if _round_tried == 0:
+            break
 
     # 全部失败时区分语义:
     #   - 全是「队列满/限流/5xx/冷却中」-> 进入预算重试循环 (视频任务重跑代价高, 默认关)

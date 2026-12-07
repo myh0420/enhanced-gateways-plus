@@ -1,0 +1,146 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+自测: 队满重试按"轮"跨组轮转, 不在单个组里死磕 (P26)  -- 2026-12-08
+=====================================================================
+完全离线:
+  * 不起上游: gw_core.http_post_json 被替换成"永远 503 队满"
+  * 不真睡: 模块里的 time 换成"睡眠即推进时钟"的假对象
+  * 不碰线上 8799 / enh_state
+
+覆盖:
+  R1 一轮里先把这个组的 key 全试完, 再换下一个组
+  R2 一轮全满才睡一次(30s), 睡完整轮重来, 不在组内原地等
+  R3 退避 30 -> 60 -> 120
+  R4 预算用完前收手, 不越界
+  R5 最终仍是 503 upstream_queue_full(语义不变)
+  R6 队满冷却中的 key 在后续轮里可以再试(否则第二轮一个都发不出去)
+"""
+import importlib.util
+import os
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+for p in (ROOT, os.path.join(ROOT, "shared"), os.path.join(ROOT, "video")):
+    if p not in sys.path:
+        sys.path.insert(0, p)
+
+PASS, FAIL = [], []
+
+
+def check(name, cond, detail=None):
+    if cond:
+        PASS.append(name)
+        print("PASS", name)
+    else:
+        FAIL.append(name)
+        print("FAIL", name, "" if detail is None else repr(detail)[:400])
+
+
+def load_mod(name, rel):
+    path = os.path.join(ROOT, rel)
+    spec = importlib.util.spec_from_file_location(name, path)
+    m = importlib.util.module_from_spec(spec)
+    sys.modules[name] = m
+    spec.loader.exec_module(m)
+    return m
+
+
+class FakeTime:
+    def __init__(self):
+        self.t = 1000.0
+        self.sleeps = []
+
+    def time(self):
+        return self.t
+
+    def monotonic(self):
+        return self.t
+
+    def sleep(self, sec):
+        self.sleeps.append(sec)
+        self.t += sec
+
+    def strftime(self, fmt, *a):
+        return "fake"
+
+
+def make_group(name):
+    return {
+        "name": name,
+        "base_url": "http://%s/v1" % name,
+        "endpoint": "/videos",
+        "credentials": [{"id": "k0", "value": "sk-%s-a" % name},
+                        {"id": "k1", "value": "sk-%s-b" % name}],
+        "members": [{"model": "agnes-video-2.5-flash", "capabilities": ["video"],
+                     "seconds": {"min": 4, "max": 12}, "max_seconds": 12,
+                     "resolutions": ["720P"], "aspect_ratios": ["16:9"],
+                     "max_pixels": 2073600}],
+        "accept_capabilities": ["video"],
+    }
+
+
+def main():
+    v = load_mod("video_gateway_p26", "video/video-gateway.py")
+
+    v.CFG = {
+        "default_model": "agnes-video-2.5-flash",
+        "submit_timeout_sec": 10,
+        "task_max_wait_sec": 900,
+        "queue_full_retry": 3,
+        "queue_full_wait_sec": 30,
+        "queue_full_budget_sec": 240,
+        "cooldown_seconds": {"queue_full": 120, "server_error": 30},
+        "groups": [make_group("g1"), make_group("g2")],
+    }
+    v.ACT = None
+    v.KEY_STATS = None
+
+    posts = []
+
+    def fake_post(url, headers, payload, timeout=None):
+        posts.append(url)
+        return 503, '{"code":"video_queue_full","message":"full"}', {}
+
+    v.gw_core.http_post_json = fake_post
+    ft = FakeTime()
+    v.time = ft
+
+    payload = {"model": "agnes-video-2.5-flash", "prompt": "x", "seconds": 5,
+               "size": "720P", "aspect_ratio": "16:9", "wait": 1}
+    st, body, task = v.submit_video(payload)
+
+    # 期望: g1k0,g1k1,g2k0,g2k1 睡眠 30 / 60 / 120
+    seq = [u.split("//")[1].split("/")[0] for u in posts]
+    expect = ["g1", "g1", "g2", "g2"] * 4
+    check("R1/R2 一轮按组轮转(%d 次 POST)" % len(posts), seq == expect,
+          "got=%s" % seq)
+    check("R3 退避 30/60/120", ft.sleeps == [30, 60, 120], ft.sleeps)
+    check("R4 总等待不超预算", sum(ft.sleeps) <= 240, ft.sleeps)
+    check("R5 仍是 503 queue_full", st == 503 and body["error"]["type"] == "upstream_queue_full",
+          (st, body.get("error", {}).get("type")))
+    check("R6 队满冷却的 key 后续轮仍被重试", len(posts) == 16, len(posts))
+
+    # 对照组: 单个组时, 一轮仍把两个 key 都试完
+    v2 = load_mod("video_gateway_p26b", "video/video-gateway.py")
+    v2.CFG = dict(v.CFG, groups=[make_group("g1")])
+    v2.ACT = None
+    v2.KEY_STATS = None
+    posts2 = []
+
+    def fake_post2(url, headers, payload, timeout=None):
+        posts2.append(url)
+        return 503, '{"code":"video_queue_full"}', {}
+
+    v2.gw_core.http_post_json = fake_post2
+    ft2 = FakeTime()
+    v2.time = ft2
+    v2.submit_video(payload)
+    check("R7 单组时一轮内轮换两把 key", len(posts2) == 8, len(posts2))
+
+    print("\n== 通过 %d / %d ==" % (len(PASS), len(PASS) + len(FAIL)))
+    return 0 if not FAIL else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
