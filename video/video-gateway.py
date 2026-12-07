@@ -934,6 +934,11 @@ def submit_video(payload):
         _round_tried = 0
         for m in cands:
             g = m["_group"]
+            # 组级轮数上限: 国内站免费账号有分钟级速率限制 (429 rate_limit_exceeded),
+            # 一轮接一轮地打很容易把它撞出来, 撞到反而要冷却 60s。默认跟全局一样,
+            # 配置里给需要的组单独调小 (如 agnes-cn-video: 2)。
+            if _rnd >= int(g.get("queue_full_max_rounds") or _qf_rounds):
+                continue
             mk = gw_core.member_key(g["name"], m["model"], m.get("_key_id"))
             if not (CD.available(mk) or (_rnd > 0 and _qf_busy(mk))):
                 if _rnd == 0:

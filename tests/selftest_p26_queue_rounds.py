@@ -138,6 +138,30 @@ def main():
     v2.submit_video(payload)
     check("R7 单组时一轮内轮换两把 key", len(posts2) == 8, len(posts2))
 
+    # 组级轮数上限: 国内站免费账号有分钟级速率限制, 只让它参与前 2 轮
+    v3 = load_mod("video_gateway_p26c", "video/video-gateway.py")
+    g1 = make_group("g1")
+    g2 = make_group("g2")
+    g2["queue_full_max_rounds"] = 2
+    v3.CFG = dict(v.CFG, groups=[g1, g2])
+    v3.ACT = None
+    v3.KEY_STATS = None
+    posts3 = []
+
+    def fake_post3(url, headers, payload, timeout=None):
+        posts3.append(url)
+        return 503, '{"code":"video_queue_full"}', {}
+
+    v3.gw_core.http_post_json = fake_post3
+    ft3 = FakeTime()
+    v3.time = ft3
+    v3.submit_video(payload)
+    seq3 = [u.split("//")[1].split("/")[0] for u in posts3]
+    check("R8 组级轮数上限只在前 2 轮出现",
+          seq3 == ["g1", "g1", "g2", "g2",
+                   "g1", "g1", "g2", "g2",
+                   "g1", "g1", "g1", "g1"], seq3)
+
     print("\n== 通过 %d / %d ==" % (len(PASS), len(PASS) + len(FAIL)))
     return 0 if not FAIL else 1
 

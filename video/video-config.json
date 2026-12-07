@@ -296,7 +296,8 @@
       "accept_capabilities": [
         "video"
       ],
-      "keyframe_drop_aspect_ratio": true
+      "keyframe_drop_aspect_ratio": true,
+      "queue_full_max_rounds": 2
     },
     {
       "name": "novai-video",
