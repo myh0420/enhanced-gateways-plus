@@ -1583,6 +1583,8 @@ def status_payload():
         "default_model": CFG.get("default_model"),
         "total_members": sum(g["members_total"] for g in groups),
         "groups": groups,
+        # 主备域名守卫的运行态: 每个组当前走哪个域名、探测是否通过
+        "host_guard": host_guard.snapshot(),
         "tasks_total": len(tasks),
         "tasks_by_status": summary,
         "key_stats": (KEY_STATS.stats if KEY_STATS else {}),

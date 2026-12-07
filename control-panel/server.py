@@ -1316,6 +1316,16 @@ def manage_view(gw):
     if gw == "tts":
         return tts_manage_view(cfg)
     groups = []
+    # 主备域名守卫的运行态: 组到底在走哪个域名、探测通不通。
+    # 配置里的 base_url 只是"写在文件里的值", 运行时可能已经被守卫切走,
+    # 所以这里读网关 /status.host_guard 补充; 网关没起或没配 base_urls 就是空。
+    _hg = {}
+    try:
+        _st, _sd = _fetch("http://127.0.0.1:%d/status" % _p(gw), timeout=2)
+        if isinstance(_sd, dict):
+            _hg = _sd.get("host_guard") or {}
+    except Exception:
+        _hg = {}
     _obmap = _out_budget_map(gw)
     for g in cfg.get("groups", []):
         members = []
@@ -1359,6 +1369,7 @@ def manage_view(gw):
             "members": members,
             "credentials": creds,
             "rate_limit": g.get("rate_limit"),
+            "host_guard": _hg.get(g.get("name")) or None,
         })
     return {"ok": True, "gw": gw, "groups": groups}
 

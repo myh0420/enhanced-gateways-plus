@@ -713,6 +713,20 @@ async function loadManage(){
     renderMview(d);
   }catch(e){box.innerHTML='<div class="empty">加载失败: '+esc(e)+'</div>';}
 }
+// 主备域名守卫的运行态徽标：组当前实际走哪个域名、探测通不通。
+// 配置里的 base_url 可能已经被守卫在运行时切走，不显示出来就分不清
+// "文件写的是主域名"和"实际在用备用域名"。
+function hgBadge(g){
+  const h=g.host_guard;
+  if(!h||!h.base_url) return '';
+  const host=String(h.base_url).replace(/^https?:\/\//,'').split('/')[0];
+  const ok=h.healthy!==false;
+  const cfgHost=String(g.base_url||'').replace(/^https?:\/\//,'').split('/')[0];
+  const moved=cfgHost&&cfgHost!==host;
+  const col=ok?'var(--green)':'#e0a33e';
+  const txt='● '+host+(moved?'（已切）':'')+(ok?'':' 探测失败');
+  return ' · <span style="color:'+col+'" title="主备域名守卫：'+(moved?'配置写的是 '+cfgHost+'，当前实际使用 '+host:'当前域名探测正常')+'">'+esc(txt)+'</span>';
+}
 // 四个网关统一渲染：TTS 额外显示引擎链顺序/状态/位次/原因，并支持上移下移。
 function renderMview(d){
   const box=$("#mview");
@@ -772,7 +786,7 @@ function renderMview(d){
           <button class="mini stop" onclick="event.stopPropagation(); mgRemoveGroup('${gw}','${esc(g.name)}')">删除整组</button>
         </div>
       </div>
-      <div class="gnote">${esc(g.base_url||'本地 / 内置引擎')} ${esc(g.endpoint||'')}${g.kind?' · '+esc(g.kind):''}${isTts&&g.tts_omit_voice?' · omit_voice':''}</div>
+      <div class="gnote">${esc(g.base_url||'本地 / 内置引擎')} ${esc(g.endpoint||'')}${g.kind?' · '+esc(g.kind):''}${isTts&&g.tts_omit_voice?' · omit_voice':''}${isTts?'':hgBadge(g)}</div>
       ${isTts?'<div class="gnote">'+esc(g.tts_reason||'')+'</div>':''}
       <div class="mlist">${rows||'<div class="empty">'+(isTts?'该引擎暂无模型':'该组暂无模型')+'</div>'}</div>
     </div>`;

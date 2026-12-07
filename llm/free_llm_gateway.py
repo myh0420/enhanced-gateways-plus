@@ -3076,6 +3076,8 @@ def _status_payload():
         "requesty_limit": rlimit,
         "requesty_used": used,
         "groups": groups,
+        # 主备域名守卫的运行态: 每个组当前走哪个域名、探测是否通过
+        "host_guard": host_guard.snapshot(),
         "auto_sync": {
             "enabled": bool(acfg.get("enabled")),
             "interval_sec": acfg.get("interval_sec"),
