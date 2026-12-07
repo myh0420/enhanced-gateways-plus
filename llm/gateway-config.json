@@ -158,6 +158,46 @@
       }
     },
     {
+      "name": "agnes-cn",
+      "shared_daily_limit": 0,
+      "base_url": "https://api.agnes-ai.cn/v1",
+      "request_timeout_sec": 120,
+      "credentials": [
+        {
+          "id": "k0",
+          "value": "ref:agnes-cn#0",
+          "order": 0,
+          "fallback_to_next_model": true
+        },
+        {
+          "id": "k1",
+          "value": "ref:agnes-cn#1",
+          "order": 1,
+          "fallback_to_next_model": true
+        }
+      ],
+      "members": [
+        {
+          "model": "agnes-3.0-flash",
+          "vision": false,
+          "tools": true,
+          "ctx": 512000,
+          "reasoning": false,
+          "order": 1,
+          "capabilities": [
+            "text"
+          ],
+          "enabled": true
+        }
+      ],
+      "accept_capabilities": [
+        "text"
+      ],
+      "rate_limit": {
+        "max_concurrency": 4
+      }
+    },
+    {
       "name": "kilo",
       "shared_daily_limit": 0,
       "base_url": "https://api.kilo.ai/api/gateway",

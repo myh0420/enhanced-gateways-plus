@@ -263,6 +263,87 @@
       }
     },
     {
+      "name": "agnes-cn-image",
+      "shared_daily_limit": 0,
+      "base_url": "https://api.agnes-ai.cn/v1",
+      "endpoint": "/images/generations",
+      "api_key_env": "AGNES_CN_API_KEY",
+      "img2img": {
+        "field": "extra_body.image",
+        "as_array": true,
+        "collect_from": [
+          "image",
+          "image_url"
+        ]
+      },
+      "credentials": [
+        {
+          "id": "k0",
+          "value": "ref:agnes-cn#0",
+          "order": 0,
+          "fallback_to_next_model": true
+        },
+        {
+          "id": "k1",
+          "value": "ref:agnes-cn#1",
+          "order": 1,
+          "fallback_to_next_model": true
+        }
+      ],
+      "members": [
+        {
+          "model": "agnes-image-2.5-flash",
+          "order": 1,
+          "supports_size": true,
+          "supports_response_format": false,
+          "sizes": [
+            "1024x1024",
+            "1024x1536",
+            "1536x1024",
+            "768x1024",
+            "1024x768"
+          ],
+          "capabilities": [
+            "image"
+          ],
+          "max_pixels": 2500000,
+          "supports_negative_prompt": false
+        },
+        {
+          "model": "agnes-image-2.1-flash",
+          "order": 2,
+          "supports_size": true,
+          "supports_response_format": false,
+          "sizes": [
+            "1024x1024",
+            "1024x1536",
+            "1536x1024"
+          ],
+          "capabilities": [
+            "image"
+          ],
+          "max_pixels": 2500000,
+          "supports_negative_prompt": false
+        }
+      ],
+      "enabled": true,
+      "rate_limit": {
+        "max_concurrency": 2
+      },
+      "accept_capabilities": [
+        "image"
+      ],
+      "drop_params": [
+        "negative_prompt"
+      ],
+      "retry": {
+        "enabled": true,
+        "budget_sec": 90,
+        "max_retries": 3,
+        "interval": 5
+      }
+    },
+    {
       "name": "novai-image",
       "_note": "NovAI (aiapi-pro.com) CogView-3-Flash: 智谱免费文生图经 aiapi-pro 代理. 出图带平台强制的 'AI生成' 水印, 返回 data[0].url (网关自动落盘). OpenAI 兼容.",
       "kind": "openai",

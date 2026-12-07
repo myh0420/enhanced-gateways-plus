@@ -147,8 +147,15 @@
       "_note": "Agnes agnes-video-2.5-flash: 免费但队列常满(503 video_queue_full). 提交 POST /videos, 轮询 GET /agnesapi?video_id=. 正确参数: mode=text、seconds 传字符串、size=720P.",
       "shared_daily_limit": 0,
       "base_url": "https://apihub.agnes-ai.com/v1",
-      "base_urls": ["https://apihub.agnes-ai.com/v1", "https://apihub.agnes-ai.cn/v1"],
-      "host_guard": {"enabled": true, "probe_ttl_sec": 60, "probe_timeout_sec": 2.5},
+      "base_urls": [
+        "https://apihub.agnes-ai.com/v1",
+        "https://apihub.agnes-ai.cn/v1"
+      ],
+      "host_guard": {
+        "enabled": true,
+        "probe_ttl_sec": 60,
+        "probe_timeout_sec": 2.5
+      },
       "endpoint": "/videos",
       "api_key_env": "AGNES_API_KEY",
       "credentials": [
@@ -219,6 +226,77 @@
       "accept_capabilities": [
         "video"
       ]
+    },
+    {
+      "name": "agnes-cn-video",
+      "_note": "Agnes 国内站 agnes-video-2.5-flash：域名 api.agnes-ai.cn，与国际站是不同 key 池。提交 POST /videos，轮询 GET /agnesapi?video_id=。",
+      "shared_daily_limit": 0,
+      "base_url": "https://api.agnes-ai.cn/v1",
+      "endpoint": "/videos",
+      "api_key_env": "AGNES_CN_API_KEY",
+      "credentials": [
+        {
+          "id": "k0",
+          "value": "ref:agnes-cn#0",
+          "order": 0,
+          "fallback_to_next_model": true
+        },
+        {
+          "id": "k1",
+          "value": "ref:agnes-cn#1",
+          "order": 1,
+          "fallback_to_next_model": true
+        }
+      ],
+      "poll": {
+        "mode": "query",
+        "url": "https://api.agnes-ai.cn/agnesapi",
+        "params": {
+          "video_id": "{id}",
+          "model_name": "{model}"
+        },
+        "status_path": "status",
+        "done_values": [
+          "success",
+          "completed",
+          "succeed"
+        ],
+        "fail_values": [
+          "failed",
+          "error",
+          "fail",
+          "failed_permanent"
+        ],
+        "url_path": "video_url"
+      },
+      "members": [
+        {
+          "model": "agnes-video-2.5-flash",
+          "order": 1,
+          "seconds": {
+            "min": 4,
+            "max": 12
+          },
+          "resolutions": [
+            "720P",
+            "1080P"
+          ],
+          "aspect_ratios": [
+            "16:9",
+            "9:16",
+            "1:1"
+          ],
+          "capabilities": [
+            "video"
+          ],
+          "max_seconds": 12,
+          "max_pixels": 2073600
+        }
+      ],
+      "accept_capabilities": [
+        "video"
+      ],
+      "keyframe_drop_aspect_ratio": true
     },
     {
       "name": "novai-video",
