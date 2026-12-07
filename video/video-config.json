@@ -16,6 +16,7 @@
   "task_max_wait_sec": 3600,
   "queue_full_retry": 3,
   "queue_full_wait_sec": 30,
+  "queue_full_budget_sec": 240,
   "cooldown_seconds": {
     "rate_limited": 60,
     "server_error": 30,

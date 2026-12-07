@@ -784,6 +784,18 @@ def submit_video(payload):
         _wait_cap = 0
     _req_t0 = time.time()
 
+    # 提交段"队满等待"预算 (2026-12-07)。队满是免费池的常态, 但它自己会散;
+    # 旧逻辑让 wait=N 同时兼任"提交预算", 而调用方普遍传 wait=1(老网关"1 秒快速回 202"
+    # 的遗留), 于是队满只发一次 POST、1~2 秒就 503 —— 无人值守时整段白失败、只能人来重跑。
+    # 现在两者拆开: wait 仍管"提交成功后网关还替不替你等", 提交段的队满重试由这里单独给
+    # 预算; 调用方若显式给了 >=30s 的 wait, 依然按它封顶(它比我更清楚自己剩多少)。
+    try:
+        _qf_budget = int(CFG.get("queue_full_budget_sec", 240) or 0)
+    except Exception:
+        _qf_budget = 240
+    if _wait_cap >= 30:
+        _qf_budget = min(_qf_budget, _wait_cap) if _qf_budget > 0 else _wait_cap
+
     prompt = (payload or {}).get("prompt", "")
     if not prompt or not str(prompt).strip():
         return 400, {"error": {"message": "缺少必填参数 prompt",
@@ -923,19 +935,28 @@ def submit_video(payload):
         _used = m
         _mk_used = mk
         _capped = False
+        _next_w = 0
         for submit_try in range(qf_retry + 1):
             _used = _sibs[submit_try % _nkey]
             _mk_used = gw_core.member_key(g["name"], m["model"], _used.get("_key_id"))
             if submit_try > 0:
-                if _wait_cap and (time.time() - _req_t0 + qf_wait) > _wait_cap:
-                    # 再等一轮就超出调用方愿意等的时间: 立刻收手, 把真实状态回给它
+                # 退避递增 30 -> 60 -> 120 (再往上按 2 倍, 但始终不越过提交预算),
+                # 比固定 30s 更契合"队列是慢慢散的": 早段快速试探, 后段少打扰上游。
+                _next_w = qf_wait * (2 ** (submit_try - 1))
+                if _qf_budget and (time.time() - _req_t0 + _next_w) > _qf_budget:
+                    log("队满提交预算 %ds 已用 %.0fs, 再等 %ds 会超支, 收手回真实状态",
+                        _qf_budget, time.time() - _req_t0, _next_w)
+                    _capped = True
+                    break
+                if _wait_cap >= 30 and (time.time() - _req_t0 + _next_w) > _wait_cap:
+                    # 调用方显式给了预算, 且这一轮会超出: 收手, 把真实状态回给它
                     log("调用方 wait=%ds 不足, 放弃第 %d/%d 次队满重试 (已用 %.0fs)",
                         _wait_cap, submit_try, qf_retry, time.time() - _req_t0)
                     _capped = True
                     break
                 log("上游队列满, 等待 %ds 后第 %d/%d 次重试 %s",
-                    qf_wait, submit_try, qf_retry, _mk_used)
-                time.sleep(qf_wait)
+                    _next_w, submit_try, qf_retry, _mk_used)
+                time.sleep(_next_w)
             _hdrs = {"Content-Type": "application/json"}
             if _used.get("_key"):
                 _hdrs["Authorization"] = "Bearer " + str(_used["_key"])
@@ -953,10 +974,11 @@ def submit_video(payload):
             if gw_core.is_queue_full(status, body) and submit_try < qf_retry:
                 if KEY_STATS:
                     KEY_STATS.record(_mk_used, "queue_full")
+                _retry_in = qf_wait * (2 ** submit_try)
                 attempts.append({"member": _mk_used, "status": status,
                                  "error": "queue_full", "cost": cost,
-                                 "retry_in": qf_wait, "transient": True,
-                                 "detail": f"等待 {qf_wait}s 后重试"})
+                                 "retry_in": _retry_in, "transient": True,
+                                 "detail": f"等待 {_retry_in}s 后重试"})
                 continue
             break
         _pair_done.add(_pair)
@@ -1109,14 +1131,21 @@ def submit_video(payload):
             budget = min(c["budget_sec"] for c in retry_cfgs.values())
             max_retries_total = max(c["max_retries"] for c in retry_cfgs.values())
             interval = min(c["interval"] for c in retry_cfgs.values())
-            # 调用方传了 wait=N 就说明它最多愿意等 N 秒: 预算不得超过它,
-            # 且要扣掉前面队满重试已经花掉的时间 (否则 qf 花 32s + 预算再等 40s,
-            # 明明是 wait=40 的请求却挂了 72s)。
-            if _wait_cap > 0:
-                _left = _wait_cap - int(time.time() - _req_t0)
-                budget = min(budget, max(0, _left))
+            # 提交段的总时长必须由同一个预算收口: 队满重试已经花掉 210s,
+            # 外层预算再给 300s 就成了 510s, 比调用方 300s 的 POST 超时还长 ——
+            # 调用方先断、拿不到 id, 网关这边却还在提, 结果就是一个没人认领的任务。
+            # 所以这里按 queue_full_budget_sec 的剩余量(以及调用方显式 wait)夹住。
+            _submit_left = None
+            if _qf_budget > 0:
+                _submit_left = _qf_budget - int(time.time() - _req_t0)
+            if _wait_cap >= 30:
+                _wl = _wait_cap - int(time.time() - _req_t0)
+                _submit_left = _wl if _submit_left is None else min(_submit_left, _wl)
+            if _submit_left is not None:
+                budget = min(budget, max(0, _submit_left))
             if budget <= 0:
-                log("调用方 wait=%ds 已被队满重试耗尽, 跳过预算重试", _wait_cap)
+                log("提交段预算 %ds 已被队满重试用掉 %.0fs, 跳过预算重试",
+                    _qf_budget, time.time() - _req_t0)
                 budget = 0
             log("all %d 候选临时失败, 启动预算 %ds 内部重试 (最多 %d 轮, 间隔 %ds)",
                 tried, budget, max_retries_total, interval)
@@ -1263,6 +1292,8 @@ def submit_video(payload):
                                 % (retry_in, tried + sum(1 for a in more_attempts if a.get('status') != 'cooldown'), attempt_rounds)),
                     "type": "upstream_cooling" if cooling else "upstream_queue_full",
                     "retry_after_sec": retry_in,
+                    "queue_full_budget_sec": _qf_budget,
+                    "submit_waited_sec": int(time.time() - _req_t0),
                     "attempts": attempts,
                 }
             }, None
@@ -1281,6 +1312,8 @@ def submit_video(payload):
                             % (retry_in, tried)),
                 "type": "upstream_cooling" if cooling else "upstream_queue_full",
                 "retry_after_sec": retry_in,
+                "queue_full_budget_sec": _qf_budget,
+                "submit_waited_sec": int(time.time() - _req_t0),
                 "attempts": attempts,
             }
         }, None
