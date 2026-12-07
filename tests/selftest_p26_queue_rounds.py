@@ -10,7 +10,7 @@
 
 覆盖:
   R1 一轮里先把这个组的 key 全试完, 再换下一个组
-  R2 一轮全满才睡一次(30s), 睡完整轮重来, 不在组内原地等
+  R2 切组才等(30s 起), 组内几把 key 连着试完不等待
   R3 退避 30 -> 60 -> 120
   R4 预算用完前收手, 不越界
   R5 最终仍是 503 upstream_queue_full(语义不变)
@@ -112,14 +112,14 @@ def main():
 
     # 期望: g1k0,g1k1,g2k0,g2k1 睡眠 30 / 60 / 120
     seq = [u.split("//")[1].split("/")[0] for u in posts]
-    expect = ["g1", "g1", "g2", "g2"] * 4
+    expect = ["g1", "g1", "g2", "g2"] * 2
     check("R1/R2 一轮按组轮转(%d 次 POST)" % len(posts), seq == expect,
           "got=%s" % seq)
     check("R3 退避 30/60/120", ft.sleeps == [30, 60, 120], ft.sleeps)
     check("R4 总等待不超预算", sum(ft.sleeps) <= 240, ft.sleeps)
     check("R5 仍是 503 queue_full", st == 503 and body["error"]["type"] == "upstream_queue_full",
           (st, body.get("error", {}).get("type")))
-    check("R6 队满冷却的 key 后续轮仍被重试", len(posts) == 16, len(posts))
+    check("R6 队满冷却的 key 后续轮仍被重试(切组等待压住轮次)", len(posts) == 8, len(posts))
 
     # 对照组: 单个组时, 一轮仍把两个 key 都试完
     v2 = load_mod("video_gateway_p26b", "video/video-gateway.py")
@@ -143,7 +143,7 @@ def main():
     g1 = make_group("g1")
     g2 = make_group("g2")
     g2["queue_full_max_rounds"] = 2
-    v3.CFG = dict(v.CFG, groups=[g1, g2])
+    v3.CFG = dict(v.CFG, groups=[g1, g2], queue_full_budget_sec=99999)
     v3.ACT = None
     v3.KEY_STATS = None
     posts3 = []

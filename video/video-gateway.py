@@ -907,9 +907,36 @@ def submit_video(payload):
     # 30/60/120 秒, 把 240s 提交预算全烧在第一个组上: 实测国内站两把 key 都 503 之后,
     # 还要再等 180 秒才轮到国际站, 整段 3m33s 才失败 —— 而另一组可能当时就有空位。
     # 现在: 一轮 = 按候选顺序把每个组、每把 key 各试一次(组内 key 全部试完才换下一组);
-    # 一轮全满才等一次, 等完整轮重来。多一个组的意义就是"这组满了立刻换下一组",
-    # 而不是"在这一组再等等看"。
+    # 组满了立刻换下一组, 但"换下一组"这一步仍按原来的间隔退避(见 _switch_wait)。
     _qf_rounds = qf_retry + 1
+
+    # 组与组之间仍然按原来的间隔走 (2026-12-08)。
+    # 整轮轮转把"换个组试试"做到 0 秒切换, 但国内站免费账号有分钟级速率限制,
+    # 30 秒内连着打两轮就会撞 429 (撞上要冷却 60s, 比等还慢); 上游队列本来也是
+    # "等一会儿才有位子"。所以切组时照旧退避: 30 -> 60 -> 120 -> 120 (封顶),
+    # 同一个组内部的几把 key 不等待 —— 那是一次轮询, 不该被人为拖慢。
+    # 整轮回到第一个组也算一次切组 (上一组 -> 首个组), 所以不再额外加"整轮等待"。
+    _sw = [0]            # 本次请求已经等过几次切组
+    _last_g = [None]     # 上一次真正发了 POST 的组名
+    _last_rnd = [-1]     # 上一次真正发了 POST 的轮次
+    _stop = [False]
+
+    def _switch_wait(next_g):
+        """切组前按原节奏退避一次; 预算/调用方 wait 不够就收手。"""
+        w = qf_wait * min(2 ** _sw[0], 4)
+        if _qf_budget and (time.time() - _req_t0 + w) > _qf_budget:
+            log("队满提交预算 %ds 已用 %.0fs, 再等 %ds 会超支, 收手回真实状态",
+                _qf_budget, time.time() - _req_t0, w)
+            return False
+        if _wait_cap >= 30 and (time.time() - _req_t0 + w) > _wait_cap:
+            log("调用方 wait=%ds 不足, 放弃等待 %ds (已用 %.0fs)",
+                _wait_cap, w, time.time() - _req_t0)
+            return False
+        log("切到下一组 %s, 等待 %ds (第 %d 次切组, 已用 %.0fs)",
+            next_g, w, _sw[0] + 1, time.time() - _req_t0)
+        time.sleep(w)
+        _sw[0] += 1
+        return True
 
     def _qf_busy(mkey):
         """该 key 的冷却是不是只是"队满排着"。队满冷却在本次请求的重试轮里放行,
@@ -918,19 +945,6 @@ def submit_video(payload):
         return reason.startswith("queue full") or reason.startswith("retry queue_full")
 
     for _rnd in range(_qf_rounds):
-        if _rnd > 0:
-            _next_w = qf_wait * (2 ** (_rnd - 1))
-            if _qf_budget and (time.time() - _req_t0 + _next_w) > _qf_budget:
-                log("队满提交预算 %ds 已用 %.0fs, 再等 %ds 会超支, 收手回真实状态",
-                    _qf_budget, time.time() - _req_t0, _next_w)
-                break
-            if _wait_cap >= 30 and (time.time() - _req_t0 + _next_w) > _wait_cap:
-                log("调用方 wait=%ds 不足, 放弃第 %d/%d 轮 (已用 %.0fs)",
-                    _wait_cap, _rnd, qf_retry, time.time() - _req_t0)
-                break
-            log("所有组都排着, 等待 %ds 后整轮重试 (%d/%d)", _next_w, _rnd, qf_retry)
-            time.sleep(_next_w)
-
         _round_tried = 0
         for m in cands:
             g = m["_group"]
@@ -994,6 +1008,14 @@ def submit_video(payload):
                 _hdrs["Authorization"] = "Bearer " + str(m["_key"])
             for hk, hv in (g.get("extra_headers") or {}).items():
                 _hdrs[hk] = hv
+            # 换组 (或整轮回首) 才按原节奏等一次; 同组内的下一把 key 立刻试
+            _gname = g.get("name")
+            if _last_g[0] is not None and (_gname != _last_g[0] or _last_rnd[0] != _rnd):
+                if not _switch_wait(_gname):
+                    _stop[0] = True
+                    break
+            _last_g[0] = _gname
+            _last_rnd[0] = _rnd
             if _aid:
                 ACT.step(_aid, "尝试 %s" % mk, status="attempt")
             started = time.time()
@@ -1105,6 +1127,8 @@ def submit_video(payload):
                              )})
 
         # 这一轮一个 POST 都没发出去(候选全在非队满冷却里) → 再等也没用
+        if _stop[0]:
+            break
         if _round_tried == 0:
             break
 
