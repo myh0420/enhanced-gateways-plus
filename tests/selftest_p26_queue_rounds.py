@@ -162,6 +162,27 @@ def main():
                    "g1", "g1", "g2", "g2",
                    "g1", "g1", "g1", "g1"], seq3)
 
+    # 全部 key 都在队满冷却里: 应该等冷却到期后真发一次, 而不是一把都不发就回 503
+    v4 = load_mod("video_gateway_p26d", "video/video-gateway.py")
+    v4.CFG = dict(v.CFG, groups=[make_group("g1")], queue_full_budget_sec=300)
+    v4.ACT = None
+    v4.KEY_STATS = None
+    posts4 = []
+
+    def fake_post4(url, headers, payload, timeout=None):
+        posts4.append(url)
+        return 503, '{"code":"video_queue_full"}', {}
+
+    v4.gw_core.http_post_json = fake_post4
+    ft4 = FakeTime()
+    v4.time = ft4
+    for _k in ("k0", "k1"):
+        v4.CD.set(v4.gw_core.member_key("g1", "agnes-video-2.5-flash", _k),
+                  60, "queue full 503")
+    st4, body4, _t4 = v4.submit_video(payload)
+    check("R9 全冷却时先等冷却到期再试(不是一把都不发)",
+          len(posts4) >= 2 and ft4.sleeps[:1] == [62], (len(posts4), ft4.sleeps[:3]))
+
     print("\n== 通过 %d / %d ==" % (len(PASS), len(PASS) + len(FAIL)))
     return 0 if not FAIL else 1
 

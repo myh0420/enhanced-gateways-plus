@@ -1126,10 +1126,29 @@ def submit_video(payload):
                                      and gw_core.is_transient_network(body))
                              )})
 
-        # 这一轮一个 POST 都没发出去(候选全在非队满冷却里) → 再等也没用
+        # 这一轮一个 POST 都没发出去(候选全在冷却里) → 先看是不是"队满冷却快到期"。
+        # 2026-12-08 实测: 07:05:12 那次请求一个 POST 都没发 —— 上一分钟 07:04:33
+        # 三把国际站 key 刚被判队满(冷却 120s), 两把国内站也是。这里直接 break
+        # 交给二阶段, 二阶段睡了 81s 去等冷却, 结果离到期还差 2s, 一把都没发出去
+        # 就回 503, 整段 1m21s 白费。差几秒的冷却不该让整次请求失败。
         if _stop[0]:
             break
         if _round_tried == 0:
+            _cool = [a.get("retry_in") for a in attempts
+                     if a.get("status") == "cooldown"
+                     and isinstance(a.get("retry_in"), (int, float))]
+            _cw = (min(_cool) + 2) if _cool else 0      # +2s: retry_in 是四舍五入值
+            _left = None
+            if _qf_budget > 0:
+                _left = _qf_budget - (time.time() - _req_t0)
+            if _wait_cap >= 30:
+                _wl = _wait_cap - (time.time() - _req_t0)
+                _left = _wl if _left is None else min(_left, _wl)
+            if _cool and 0 < _cw <= 150 and (_left is None or _cw <= _left):
+                log("候选全在队满冷却中, 等 %ds 冷却到期再试 (第 %d/%d 轮, 已用 %.0fs)",
+                    round(_cw), _rnd + 1, _qf_rounds, time.time() - _req_t0)
+                time.sleep(_cw)
+                continue
             break
 
     # 全部失败时区分语义:
@@ -1197,7 +1216,9 @@ def submit_video(payload):
             deadline = time.monotonic() + budget
             more_attempts = []
             while attempt_rounds < max_retries_total and time.monotonic() < deadline:
-                wait_secs = max(interval, min(retry_vals)) if retry_vals else interval
+                # +2s: retry_in 是四舍五入到秒的值, 按它睡得刚刚好会在到期前
+                # 2 秒醒过来, 一把都发不出去 (2026-12-08 实测 81s 白等就栽在这)。
+                wait_secs = max(interval, min(retry_vals) + 2) if retry_vals else interval
                 sleep_end = time.monotonic() + wait_secs
                 if sleep_end > deadline:
                     break
@@ -1314,6 +1335,18 @@ def submit_video(payload):
                         more_attempts.append({"member": mk, "status": 0, "error": "exception",
                                               "cost": cost2, "detail": str(e)[:300], "transient": True})
                 if round_tried == 0:
+                    # 还是全在冷却: 差几秒到期就再等一小段, 不要白睡一轮再回 503
+                    _cool2 = [CD.remaining(gw_core.member_key(m["_group"].get("name"),
+                                                              m["model"], m.get("_key_id")))
+                              for m in cands]
+                    _cool2 = [x for x in _cool2 if x and x > 0]
+                    if _cool2 and attempt_rounds < max_retries_total:
+                        _w2 = min(_cool2) + 2
+                        if time.monotonic() + _w2 <= deadline:
+                            log("二阶段: 候选仍在冷却, 再等 %ds 后重试", round(_w2))
+                            time.sleep(_w2)
+                            attempt_rounds += 1
+                            continue
                     break
                 attempts.extend(more_attempts)
                 retry_vals = [a.get("retry_in") for a in more_attempts
