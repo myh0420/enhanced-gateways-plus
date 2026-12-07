@@ -487,6 +487,31 @@ def _prune_tasks():
     return len(dead)
 
 
+_TASK_TIMEOUT_MIN = 60
+_TASK_TIMEOUT_MAX = 86400
+
+
+def _task_timeout_override(payload):
+    """调用方可按请求指定「这个任务我愿意等多久」(秒)。
+
+    视频的合法等待跨度很大: 4 秒短片两分钟就出, 12 秒片在免费池里可能拖十几分钟,
+    不同调用方的耐心也完全不同。与其让所有人共用一个全局上限、要么太短误杀、
+    要么太长留着僵尸, 不如让更清楚自己预算的调用方说话; 不给就用 task_max_wait_sec。
+    """
+    for k in ("max_wait_sec", "task_timeout_sec"):
+        v = (payload or {}).get(k)
+        if v in (None, "", False):
+            continue
+        try:
+            n = int(float(v))
+        except (TypeError, ValueError):
+            continue
+        if n <= 0:
+            continue
+        return max(_TASK_TIMEOUT_MIN, min(_TASK_TIMEOUT_MAX, n))
+    return None
+
+
 def _new_task(payload, member):
     tid = "vt_" + uuid.uuid4().hex[:16]
     now = int(time.time())
@@ -512,6 +537,8 @@ def _new_task(payload, member):
         "created_at": now,
         "updated_at": now,
         "completed_at": None,
+        # 本任务的等待上限 (None = 用 task_max_wait_sec)
+        "timeout_sec": _task_timeout_override(payload),
         "error": None,
         "attempts": [],
     }
@@ -552,7 +579,8 @@ def _client_ttl():
 
 def _payload_sig(payload):
     """请求参数指纹。排除控制字段与投递预算 —— 重试时改 wait 不应判成"参数不同"。"""
-    skip = set(AP.VIDEO_CALLBACK_FIELDS) | {"wait", "delivery"}
+    skip = set(AP.VIDEO_CALLBACK_FIELDS) | {"wait", "delivery",
+                                           "max_wait_sec", "task_timeout_sec"}
     keep = {k: v for k, v in (payload or {}).items() if k not in skip}
     try:
         raw = json.dumps(keep, sort_keys=True, ensure_ascii=False, default=str)
@@ -1452,10 +1480,12 @@ def _poll_tick(ex, inflight, inflight_lock, now):
         pending = [dict(t) for t in TASKS.values() if t.get("status") == "processing"]
     submitted = 0
     for t in pending:
-        if now - t.get("created_at", now) > max_sec:
+        # 每任务可以有自己上限 (调用方传 max_wait_sec), 没传才用全局
+        _lim = int(t.get("timeout_sec") or max_sec or 900)
+        if now - t.get("created_at", now) > _lim:
             if ACT is not None and t.get("_activity_id"):
-                ACT.finish(t["_activity_id"], "failed", error=f"任务超时 (>{max_sec}s)")
-            _update_task(t["id"], status="failed", error=f"任务超时 (>{max_sec}s)")
+                ACT.finish(t["_activity_id"], "failed", error=f"任务超时 (>{_lim}s)")
+            _update_task(t["id"], status="failed", error=f"任务超时 (>{_lim}s)")
             _async_video_hook(get_task(t["id"]))
             continue
         with inflight_lock:

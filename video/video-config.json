@@ -13,7 +13,7 @@
   "poll_interval_sec": 15,
   "poll_workers": 4,
   "task_keep_hours": 168,
-  "task_max_wait_sec": 3600,
+  "task_max_wait_sec": 900,
   "queue_full_retry": 3,
   "queue_full_wait_sec": 30,
   "queue_full_budget_sec": 240,
