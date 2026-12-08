@@ -978,7 +978,13 @@ def enforce_single_instance(host, port, log=None):
 
 # ---------------------------------------------------------------- 文件下载
 def download_to_file(url, dest, timeout=300, log=None):
-    """下载 url 到 dest。返回 (ok, error_or_size)。"""
+    """下载 url 到 dest。返回 (ok, error_or_size)。
+
+    2026-12-08: 改成"边下边写 .part, 完成后原子改名"。
+    旧写法是把整个视频读进内存再一次写盘, 中途被杀会留下一个截断的 .mp4,
+    调用方无法分辨它是不是完整成片; 现在磁盘上要么没有这个文件, 要么是完整的。
+    """
+    part = dest + ".part"
     try:
         os.makedirs(os.path.dirname(dest), exist_ok=True)
         req = urllib.request.Request(url, method="GET")
@@ -986,12 +992,22 @@ def download_to_file(url, dest, timeout=300, log=None):
         # 强制绕过系统代理
         proxy_handler = urllib.request.ProxyHandler({})
         opener = urllib.request.build_opener(proxy_handler)
-        with opener.open(req, timeout=timeout) as r:
-            data = r.read()
-        with open(dest, "wb") as f:
-            f.write(data)
-        return True, len(data)
+        size = 0
+        with opener.open(req, timeout=timeout) as r, open(part, "wb") as f:
+            while True:
+                chunk = r.read(1024 * 1024)
+                if not chunk:
+                    break
+                f.write(chunk)
+                size += len(chunk)
+        os.replace(part, dest)
+        return True, size
     except Exception as e:
+        try:
+            if os.path.exists(part):
+                os.remove(part)
+        except Exception:
+            pass
         return False, f"{type(e).__name__}: {e}"
 
 

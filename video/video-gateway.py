@@ -150,6 +150,69 @@ PID_PATH = gw_core.path_of("video-gateway.pid")
 TASKS = {}
 TASKS_LOCK = threading.Lock()
 
+# ---- 平滑停机 / 停机补偿 (2026-12-08) -------------------------------------
+# 面板里点"停止"原来直接 taskkill /f: 正在下载的成片当场被杀, 任务停在 processing。
+# 现在 POST /admin/shutdown 先置位 STOP_EVENT: 不再领新任务, 等在飞的最多 drain 秒,
+# 再自己退出; 面板优先走这条路, 失败才硬杀。
+STOP_EVENT = threading.Event()
+_INFLIGHT = set()                     # 正在轮询/下载的任务 id
+_INFLIGHT_LOCK = threading.Lock()
+_SRV = {"srv": None, "draining": False}
+
+
+def _hb_path():
+    return gw_core.path_of("video-heartbeat.json")
+
+
+def _write_json_atomic(path, obj):
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(obj, f, ensure_ascii=False)
+    os.replace(tmp, path)
+
+
+def _hb_tick(status="running"):
+    """心跳文件: 重启后靠它算"这段停机多长时间", 停机时间不计入任务超时。
+    (只写不读, 崩了/被硬杀也能留下最后一个时间点)"""
+    try:
+        _write_json_atomic(_hb_path(), {
+            "pid": os.getpid(), "ts": int(time.time()), "status": status,
+        })
+    except Exception:
+        pass
+
+
+def _take_downtime():
+    """读心跳算出停止时长(秒); 没有心跳或不足 60s 视为 0。"""
+    try:
+        with open(_hb_path(), "r", encoding="utf-8") as f:
+            hb = json.load(f) or {}
+        ts = int(hb.get("ts") or 0)
+    except Exception:
+        return 0
+    if ts <= 0:
+        return 0
+    down = int(time.time()) - ts
+    return down if down >= 60 else 0
+
+
+def _cleanup_partials():
+    """清掉上次被杀留下的半截下载文件 (*.mp4.part)。"""
+    try:
+        output_dir = CFG.get("output_dir") or gw_core.path_of("outputs", "videos")
+        n = 0
+        for fn in os.listdir(output_dir):
+            if fn.endswith(".part"):
+                try:
+                    os.remove(os.path.join(output_dir, fn))
+                    n += 1
+                except Exception:
+                    pass
+        if n:
+            log("清理残留临时文件: %d 个 .part", n)
+    except Exception:
+        pass
+
 _GROUP_LOCKS = {}
 _LOCKS_GUARD = threading.Lock()
 
@@ -1538,7 +1601,10 @@ def _poll_tick(ex, inflight, inflight_lock, now):
     for t in pending:
         # 每任务可以有自己上限 (调用方传 max_wait_sec), 没传才用全局
         _lim = int(t.get("timeout_sec") or max_sec or 900)
-        if now - t.get("created_at", now) > _lim:
+        # 停机时间不算在任务等待里 (2026-12-08): 网关关着的这段时间, 任务既没被轮询
+        # 也没被放弃, 重启后不该因为"创建超过 15 分钟"就直接判失败、把上游成片丢掉。
+        _paused = int(t.get("_paused_sec") or 0)
+        if now - t.get("created_at", now) - _paused > _lim:
             if ACT is not None and t.get("_activity_id"):
                 ACT.finish(t["_activity_id"], "failed", error=f"任务超时 (>{_lim}s)")
             _update_task(t["id"], status="failed", error=f"任务超时 (>{_lim}s)")
@@ -1568,28 +1634,51 @@ def _poll_tick(ex, inflight, inflight_lock, now):
     return submitted
 
 
+def _drain_wait(max_sec):
+    """等在飞的轮询/下载结束 (最多 max_sec 秒), 返回是否已清空。"""
+    end = time.time() + max(0, max_sec)
+    while time.time() < end:
+        with _INFLIGHT_LOCK:
+            n = len(_INFLIGHT)
+        if n == 0:
+            return True
+        time.sleep(0.5)
+    with _INFLIGHT_LOCK:
+        return len(_INFLIGHT) == 0
+
+
 def poll_worker():
     """后台线程: 定期推进所有 processing 中的任务。
 
     2026-12-06: 从"单线程串行"改成小线程池。以前 _poll_once 里的 GET 超时是 60s,
     一个卡住的上游会把后面所有任务一起堵死, 10 个任务就是 10 分钟。
+    2026-12-08: 加 STOP_EVENT —— 停机时不再领新任务, 等在飞的最多 stop_drain_sec 秒。
     """
     interval = CFG.get("poll_interval_sec", 10)
     workers = int(CFG.get("poll_workers", 4) or 4)
     ex = ThreadPoolExecutor(max_workers=max(1, workers), thread_name_prefix="vpoll")
-    inflight = set()
-    inflight_lock = threading.Lock()
+    inflight = _INFLIGHT          # 与 /admin/shutdown 共用同一份, 便于停机时等它清空
+    inflight_lock = _INFLIGHT_LOCK
     tick = 0
-    while True:
-        time.sleep(interval)
+    while not STOP_EVENT.wait(interval):
         try:
             _poll_tick(ex, inflight, inflight_lock, int(time.time()))
             tick += 1
+            _hb_tick()
             # 每 30 轮(约 5 分钟)清一次过期终态任务, 避免 TASKS 无限增长
             if tick % 30 == 0:
                 _prune_tasks()
         except Exception as e:
             log("轮询线程异常: %s", e)
+    # 收到停机信号: 等在飞任务落盘, 再退出
+    drain = float(CFG.get("stop_drain_sec", 45) or 45)
+    with _INFLIGHT_LOCK:
+        pending = len(_INFLIGHT)
+    if pending:
+        log("停机中: 等待 %d 个在飞任务完成 (最多 %.0fs)", pending, drain)
+    ok = _drain_wait(drain)
+    log("停机: 在飞任务%s", "已全部完成" if ok else "未全部完成, 下次启动续跑")
+    _hb_tick("stopped")
 
 
 # ---------------------------------------------------------------- 响应封装
@@ -1862,6 +1951,21 @@ def main():
     restored = _load_tasks()
     if restored:
         LOG.info("重启续跑: 已恢复 %d 个视频任务 (status=processing 的会继续轮询)", restored)
+
+    # 停机补偿 (2026-12-08): 上次关机的这段时长不该算进任务等待上限, 否则停十几分钟
+    # 再启动, 所有 processing 任务一上来就判超时失败, 上游成片白白丢掉。
+    _cleanup_partials()
+    _down = _take_downtime()
+    if _down:
+        with TASKS_LOCK:
+            _procs = [dict(t) for t in TASKS.values() if t.get("status") == "processing"]
+        for _t in _procs:
+            _update_task(_t["id"],
+                         _paused_sec=int(_t.get("_paused_sec") or 0) + _down)
+        LOG.info("停机补偿: 本次停机约 %ds, %d 个 processing 任务的超时判定已顺延",
+                 _down, len(_procs))
+    _hb_tick()
+
     t = threading.Thread(target=poll_worker, daemon=True)
     t.start()
 
@@ -1907,11 +2011,14 @@ def main():
         LOG.error("异步回调初始化失败: %s", _e)
 
     srv = RobustServer((host, port), Handler)
+    _SRV["srv"] = srv
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
         LOG.info("收到中断信号, 网关关闭")
     finally:
+        STOP_EVENT.set()
+        _drain_wait(float(CFG.get("stop_drain_sec", 45) or 45))
         srv.server_close()
         try:
             if os.path.exists(PID_PATH):
@@ -2248,6 +2355,35 @@ def _eg_video_settings_post(h, ctx):
             continue
     h._send(200, {"ok": True, "component": "video",
                   "updated": updated, "reloaded": reloaded})
+
+
+@ROUTER.post("/admin/shutdown", exact=True)
+def _eg_video_shutdown(h, ctx):
+    """平滑停机 (2026-12-08): 不再领新任务, 等在飞的轮询/下载最多 drain_sec 秒再退出。
+    面板点"停止"会先调这里, 失败才退回 taskkill。"""
+    body = h._read_body() or {}
+    try:
+        drain = float(body.get("drain_sec") or CFG.get("stop_drain_sec", 45) or 45)
+    except Exception:
+        drain = 45.0
+    with _INFLIGHT_LOCK:
+        pending = len(_INFLIGHT)
+    h._send(200, {"ok": True, "component": "video", "draining": True,
+                  "drain_sec": drain, "inflight": pending})
+    STOP_EVENT.set()
+
+    def _later():
+        ok = _drain_wait(drain)
+        log("平滑停机: 在飞 %d 个, %s; 退出", pending,
+            "已全部完成" if ok else "超时未完成, 保留 processing 下次续跑")
+        srv = _SRV.get("srv")
+        if srv is not None:
+            try:
+                srv.shutdown()
+            except Exception:
+                pass
+
+    threading.Thread(target=_later, name="stop-drain", daemon=True).start()
 
 
 @ROUTER.get("/admin/routes", exact=True)

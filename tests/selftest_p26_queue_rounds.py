@@ -247,6 +247,53 @@ def main():
           t5.get("_activity_id") == "act1" and t5.get("upstream_task_id") == "task_abc",
           (t5.get("_activity_id"), t5.get("upstream_task_id")))
 
+    # 停机补偿: 关机的时长不算进任务等待上限, 否则停十几分钟再启动就全判超时
+    class FakeEx(object):
+        def __init__(self):
+            self.jobs = []
+
+        def submit(self, fn):
+            self.jobs.append(fn)      # 不真跑, 只看判定
+
+    v6 = load_mod("video_gateway_p26f", "video/video-gateway.py")
+    v6.CFG = dict(v.CFG, task_max_wait_sec=900)
+    v6.ACT = None
+    v6.KEY_STATS = None
+    now = 100000
+    v6.TASKS.clear()
+    v6.TASKS["vt_a"] = {"id": "vt_a", "status": "processing", "created_at": now - 1000,
+                        "_paused_sec": 900, "updated_at": now - 1000}
+    v6.TASKS["vt_b"] = {"id": "vt_b", "status": "processing", "created_at": now - 1000,
+                        "updated_at": now - 1000}
+    ex6 = FakeEx()
+    v6._poll_tick(ex6, set(), __import__("threading").Lock(), now)
+    check("R11 停机时长从任务超时里扣除",
+          v6.TASKS["vt_a"].get("status") == "processing", v6.TASKS["vt_a"].get("status"))
+    check("R11 没有停机补偿的照旧判超时",
+          v6.TASKS["vt_b"].get("status") == "failed", v6.TASKS["vt_b"].get("status"))
+
+    # 平滑停机: 等在飞任务清空后立刻返回
+    v6._INFLIGHT.clear()
+    v6._INFLIGHT.add("vt_a")
+    import threading as _th
+    _timer = _th.Timer(0.4, lambda: v6._INFLIGHT.discard("vt_a"))
+    _timer.start()
+    _t0 = __import__("time").time()
+    _ok = v6._drain_wait(5)
+    _cost = __import__("time").time() - _t0
+    check("R12 平滑停机等在飞任务完成再退出", _ok and _cost < 3, (_ok, round(_cost, 2)))
+    v6._INFLIGHT.clear()
+    check("R12b 无在飞任务时立即返回", v6._drain_wait(5) is True)
+
+    # 下载原子性: 失败不留半截文件
+    import tempfile
+    _dir = tempfile.mkdtemp(prefix="egdl_")
+    _dest = os.path.join(_dir, "x.mp4")
+    _ok2, _info2 = v6.gw_core.download_to_file("http://127.0.0.1:1/none.mp4", _dest, timeout=3)
+    check("R13 下载失败不留 .mp4 / .part",
+          (not _ok2) and (not os.path.exists(_dest))
+          and (not os.path.exists(_dest + ".part")), (_ok2, _info2)[0])
+
     print("\n== 通过 %d / %d ==" % (len(PASS), len(PASS) + len(FAIL)))
     return 0 if not FAIL else 1
 

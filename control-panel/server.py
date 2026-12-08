@@ -446,8 +446,12 @@ def start_gateway(g):
 
 
 def stop_gateway(g):
-    """停止网关: 写哨兵文件(让重启循环 bat 退出) + PID 文件 + 窗口标题(兜底 bat 实例)
-    + netstat 兜底, 多重杀树确保彻底停掉, 不再受重启循环干扰。"""
+    """停止网关: 先请它平滑停机(停止领新任务, 等在飞的下载落盘), 不行再硬杀。
+
+    2026-12-08: 面板原来直接 taskkill /f, 正在下载的成片当场被杀, 任务停在
+    processing。视频网关现在有 POST /admin/shutdown, 会 drain 完再自己退出;
+    没有该端点的网关(LLM/图片/TTS)会立刻连接失败, 原逻辑不变。
+    """
     killed = []
     skipped = []
     seen = set()
@@ -464,6 +468,32 @@ def stop_gateway(g):
         open(stop_file, "w").close()
     except Exception:
         pass
+
+    # 0.5) 平滑停机优先
+    graceful = False
+    try:
+        _req = urllib.request.Request(
+            "http://127.0.0.1:%d/admin/shutdown" % g["port"],
+            data=json.dumps({"drain_sec": 45}).encode("utf-8"),
+            method="POST", headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(_req, timeout=8) as _r:
+            _j = json.loads(_r.read().decode("utf-8") or "{}")
+        if _j.get("ok"):
+            graceful = True
+            _drain = float(_j.get("drain_sec") or 45)
+            _end = time.time() + _drain + 20
+            while time.time() < _end and _check_listening(g["port"]):
+                time.sleep(0.5)
+            if not _check_listening(g["port"]):
+                _remove_pidfile(g)
+                try:
+                    os.remove(stop_file)
+                except Exception:
+                    pass
+                return {"ok": True, "killed": [], "skipped": [], "title": g["title"],
+                        "stopped": True, "still_listening": False, "graceful": True}
+    except Exception:
+        pass    # 没有该端点 / 已停 / 连不上: 继续走硬杀
 
     # 1) 面板直接拉起的 PID 文件 (校验它真的是本网关进程, 防 PID 复用误杀)
     pf = _read_pidfile(g)
@@ -495,7 +525,7 @@ def stop_gateway(g):
     still = _check_listening(g["port"])
     stopped = not still
     return {"ok": stopped, "killed": killed, "skipped": skipped, "title": g["title"],
-            "stopped": stopped, "still_listening": still}
+            "stopped": stopped, "still_listening": still, "graceful": graceful}
 
 
 def restart_gateway(g):
