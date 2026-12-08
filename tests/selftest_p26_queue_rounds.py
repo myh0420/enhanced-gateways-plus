@@ -183,6 +183,70 @@ def main():
     check("R9 全冷却时先等冷却到期再试(不是一把都不发)",
           len(posts4) >= 2 and ft4.sleeps[:1] == [62], (len(posts4), ft4.sleeps[:3]))
 
+    # 预算重试轮成功时的收尾: 不能提交成功就把活动关掉 (用户看到"重试成功了没下文")
+    class FakeACT(object):
+        def __init__(self):
+            self.steps, self.finishes, self.relabels, self.started = [], [], [], []
+
+        def start(self, kind, title, **kw):
+            self.started.append(title)
+            return "act1"
+
+        def step(self, aid, text, status=None):
+            self.steps.append(text)
+
+        def relabel(self, aid, text):
+            self.relabels.append(text)
+
+        def finish(self, aid, status, **kw):
+            self.finishes.append(status)
+
+        def finish_with_keys(self, aid, status, **kw):
+            self.finishes.append(status)
+
+    v5 = load_mod("video_gateway_p26e", "video/video-gateway.py")
+    v5.CFG = dict(v.CFG, groups=[make_group("g1")], queue_full_budget_sec=400,
+                  _retry={"enabled": True, "budget_sec": 400,
+                          "max_retries": 2, "interval": 15})
+    v5.ACT = FakeACT()
+    v5.KEY_STATS = None
+
+    # 冷却对象换成假的: 这里的 time 是假的, 真 CD 用真实时钟算 remaining(),
+    # 假睡的 122 秒推进不动它, 二阶段会一直以为 key 还在冷却。
+    class FakeCD(object):
+        reason = {}
+
+        def available(self, mk):
+            return True
+
+        def remaining(self, mk):
+            return 0.0
+
+        def set(self, mk, sec, why=""):
+            return None
+
+    v5.CD = FakeCD()
+    calls5 = []
+
+    def fake_post5(url, headers, payload, timeout=None):
+        calls5.append(url)
+        if len(calls5) <= 8:
+            return 503, '{"code":"video_queue_full"}', {}
+        return 200, '{"video_id":"task_abc","status":"queued"}', {}
+
+    v5.gw_core.http_post_json = fake_post5
+    ft5 = FakeTime()
+    v5.time = ft5
+    st5, body5, t5 = v5.submit_video(payload)
+    check("R10 预算重试轮成功返回自家 202 任务",
+          st5 == 202 and str(body5.get("id", "")).startswith("vt_"),
+          (st5, body5.get("id")))
+    check("R10 提交成功不立刻关活动(留给轮询/下载收尾)",
+          v5.ACT.finishes == [], v5.ACT.finishes)
+    check("R10 任务挂上活动并记下上游 id",
+          t5.get("_activity_id") == "act1" and t5.get("upstream_task_id") == "task_abc",
+          (t5.get("_activity_id"), t5.get("upstream_task_id")))
+
     print("\n== 通过 %d / %d ==" % (len(PASS), len(PASS) + len(FAIL)))
     return 0 if not FAIL else 1
 

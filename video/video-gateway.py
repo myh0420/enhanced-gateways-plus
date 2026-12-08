@@ -1282,24 +1282,31 @@ def submit_video(payload):
                             vid_url2 = (data2.get("url")
                                         or (data2.get("data") or [{}])[0].get("url")
                                         if isinstance(data2.get("data"), list) else data2.get("url"))
-                            tid2 = data2.get("id") or data2.get("data", [{}])[0].get("id")
+                            tid2 = (data2.get("video_id") or data2.get("id")
+                                    or data2.get("task_id")
+                                    or (data2.get("data") or [{}])[0].get("id"))
                             if tid2 or vid_url2:
+                                # 活动不能在这里收尾 (2026-12-08 用户反馈"重试成功了没下文"):
+                                # 以前提交成功当场 ACT.finish → 记录停在 8:18:46 的 2m19s,
+                                # 之后的上游轮询、下载落盘、成片全进不了这条记录, 看上去就是
+                                # "成功了但没了"。改成把活动挂到任务上, 由 _finish_video 收尾,
+                                # 与主路径完全一致。
+                                t_new = _new_task(fwd2 or payload, m)
+                                t_new["_activity_id"] = _aid
+                                t_new["attempts"] = attempts + more_attempts
                                 if _aid:
                                     ACT.relabel(_aid, "[%s] %s" % (gw_core.model_abbr(m), m["model"]))
-                                    ACT.finish(_aid, "success", served_by=mk)
-                                # 内部重试轮直接拿到结果时，必须登记成网关自己的任务再返回 202。
-                                # 旧代码返回的是上游 id（agnes 的 task_xxx）+ 200，调用方拿它回查
-                                # /v1/videos/<id> 永远 404（网关只认自己的 vt_ id）。
-                                t_new = _new_task(fwd2 or payload, m)
-                                _update_task(
-                                    t_new["id"],
-                                    status="completed" if vid_url2 else "processing",
-                                    progress=100 if vid_url2 else 5,
-                                    upstream_task_id=tid2,
-                                    upstream_url=vid_url2,
-                                    url=vid_url2,
-                                    completed_at=int(time.time()) if vid_url2 else None,
-                                )
+                                if vid_url2:
+                                    _update_task(t_new["id"], status="processing", progress=50,
+                                                 upstream_task_id=tid2, upstream_url=vid_url2)
+                                    _finish_video(t_new, vid_url2)
+                                else:
+                                    _update_task(t_new["id"], status="processing", progress=5,
+                                                 upstream_task_id=tid2)
+                                # 这条日志以前缺失: 预算重试轮的成功不落 SUBMIT OK,
+                                # 事后查日志会以为"没提交成功"。
+                                log("SUBMIT OK via %s (%.2fs) task=%s upstream=%s (预算重试轮)",
+                                    mk, cost2, t_new["id"], tid2)
                                 return 202, dict(get_task(t_new["id"])), t_new
                         else:
                             # 重试轮的非 200 以前被静默丢掉: 既不改冷却也不记录,
