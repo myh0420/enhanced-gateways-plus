@@ -1826,6 +1826,8 @@
           "reasoning": false,
           "order": 100,
           "auto": true,
+          "enabled": false,
+          "disabled_reason": "image-generation-only model, 400 on chat/completions (2026-12-10)",
           "capabilities": [
             "text"
           ]
@@ -1838,6 +1840,8 @@
           "reasoning": false,
           "order": 101,
           "auto": true,
+          "enabled": false,
+          "disabled_reason": "image-generation-only model, 400 on chat/completions (2026-12-10)",
           "capabilities": [
             "text"
           ]

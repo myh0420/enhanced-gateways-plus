@@ -1077,6 +1077,17 @@ def is_rate_limited(status, body):
                                    "quota", "daily limit", "429", "too many requests",
                                    "exceeded your current", "usage limit"])
 
+
+def is_quota_error_body(status, body):
+    """余额/配额耗尽识别 (dict 安全)。
+
+    gw_core.is_quota_error 只吃字符串 body(流式路径传的是原始文本), 而本文件
+    非流式路径的 body 是已解析的 dict。这里统一序列化后再判定, 与 gw_core
+    同一套关键词口径, 避免 402 Insufficient balance 漏进 unknown 4xx 递进。
+    """
+    txt = json.dumps(body, ensure_ascii=False) if isinstance(body, dict) else (body or "")
+    return gw_core.is_quota_error(status, txt)
+
 def is_server_error(status, body):
     if 500 <= status < 600:
         return True
@@ -1411,12 +1422,40 @@ _NON_CHAT_MARKERS = (
     "guard", "safeguard", "moderation", "asr", "whisper", "tts", "ocr",
     "detector", "text-to-speech", "speech-to-text",
     "bge-", "gte-", "e5-", "clip-",
+    # 只能输出 tool_call、发普通文本必 400 的专用模型 (2026-12-10 实测
+    # kilo::scaledown/toolcall:free -> 400 "requires a non-empty 'tools' array")。
+    # 用完整词 toolcall/tool-call, 不含裸 "tool", 避免误伤 qwen3-tool 这类通用模型。
+    "toolcall", "tool-call", "tool_call",
+)
+
+# 纯生成媒体(生图/生视频/生音乐)模型的强特征词。
+# 这类模型只接受 /v1/images/generations 等专用端点, 收到 chat/completions
+# 会稳定返回 HTTP 400 "Model is a image generation model ..." ——
+# 2026-12-10 auto 路由第 7 次尝试把 novai::doubao-seedream-5.0-pro 当 chat 模型发出去,
+# 白耗一次请求还污染冷却状态。根因: auto_discover 把它们写进 LLM 组时带了
+# capabilities:["text"](名字含 doubao), 导致 accept_capabilities 过滤放行。
+# 这里作为运行时最后防线: 命中强特征即排除, 不依赖配置里的 capabilities 是否正确。
+# 注意: 刻意不含 "image"/"vision" 这类宽泛词 —— gpt-4o / gemini / qwen-vl
+# 等真多模态对话模型也带图像输入能力, 加了会误杀。误杀时用 allow 白名单救回。
+_PURE_GEN_MARKERS = (
+    # 生图
+    "seedream", "flux", "cogview", "dall-e", "dalle", "imagen", "sdxl",
+    "stable-diffusion", "midjourney", "janus", "kolors", "ideogram",
+    "recraft", "firefly", "playground",
+    # 生视频
+    "kling", "hailuo", "sora", "veo", "runway", "luma", "pika",
+    "animatediff", "wan2",
+    # 生音乐/语音 (避开裸 "udio" —— 它是 "audio" 的子串, 会误杀语音模型)
+    "suno", "elevenlabs",
 )
 _NONCHAT_WARNED = set()
 
 
 def is_non_chat_model(name):
     """True = 该模型名看起来不是通用对话模型, 不该进 LLM 候选池。
+
+    拦截两类: 判分/重排/向量/审核/语音类(_NON_CHAT_MARKERS),
+    以及纯生图/生视频/生音乐类(_PURE_GEN_MARKERS)。
 
     可用配置微调 (gateway-config.json):
         "model_filter": {"enabled": true, "extra": ["my-bad-model"], "allow": ["judge-x"]}
@@ -1431,7 +1470,8 @@ def is_non_chat_model(name):
     for a in (f.get("allow") or []):
         if a and str(a).lower() in n:
             return False
-    for t in list(_NON_CHAT_MARKERS) + [str(x).lower() for x in (f.get("extra") or [])]:
+    for t in (list(_NON_CHAT_MARKERS) + list(_PURE_GEN_MARKERS)
+              + [str(x).lower() for x in (f.get("extra") or [])]):
         if t and t in n:
             return True
     return False
@@ -2318,6 +2358,13 @@ def _handle_chat_raw(payload, handler=None):
     rl_cd = cooldowns.get("rate_limited", 60)
     se_cd = cooldowns.get("server_error", 30)
     auth_cd = cooldowns.get("auth_error", 3600)
+    # 余额/配额耗尽 (402/403 insufficient_quota): 与 auth_error 分开, 短于 1h 鉴权冷却。
+    # 2026-12-10 novai::glm-5 返回 402 "Insufficient balance" 却落进 unknown 4xx
+    # 签名递进(第 3 次才标死), 这里补齐非流式路径缺失的 quota 识别。
+    try:
+        quota_cd = int(cooldowns.get("quota_exhausted", 1800) or 1800)
+    except (TypeError, ValueError):
+        quota_cd = 1800
     # 读超时(HTTP 0)与 5xx 分开冷却: 挂住的上游 30 秒后又被选中, 每次都要再等满
     # 30~45s 才失败, 一次请求连撞多个就是几分钟。默认 120s, 可用
     # cooldown_seconds.timeout 调整。
@@ -2474,6 +2521,15 @@ def _handle_chat_raw(payload, handler=None):
                 if LOG:
                     LOG.info("WAF-blocked via %s HTTP%d (user-specified), cooled 60s", mk, status)
                 attempts_log.append((mk, f"waf HTTP{status}", body))
+            elif is_quota_error_body(status, body):
+                # 与 fallback 链/流式同口径: 余额耗尽走配额冷却, 不当鉴权错。
+                if KEY_STATS:
+                    KEY_STATS.record_failure(mk, "quota_exhausted")
+                CD.set(mk, quota_cd, f"quota exhausted HTTP{status}")
+                _mark_saturation(g, quota_cd, saturated_groups)
+                if quota_ledger:
+                    quota_ledger.bump("quota", g["name"])
+                attempts_log.append((mk, f"quota-exhausted HTTP{status}", body))
             elif is_auth_error(status):
                 if KEY_STATS:
                     KEY_STATS.record_failure(mk, "auth_error")
@@ -2782,6 +2838,17 @@ def _handle_chat_raw(payload, handler=None):
             if LOG:
                 LOG.info("WAF-blocked via %s HTTP%d (Cloudflare/edge), cooled 60s", mk, status)
             attempts_log.append((mk, f"waf HTTP{status}", body))
+            continue
+        if is_quota_error_body(status, body):
+            # 余额/配额耗尽 (402/403 insufficient_quota / Arrearage): 不是 key 失效,
+            # 同 key 仍可调免费模型, 只按 model 级配额冷却, 不当鉴权错等 1 小时。
+            if KEY_STATS:
+                KEY_STATS.record_failure(mk, "quota_exhausted")
+            CD.set(mk, quota_cd, f"quota exhausted HTTP{status}")
+            _mark_saturation(g, quota_cd, saturated_groups)
+            if quota_ledger:
+                quota_ledger.bump("quota", g["name"])
+            attempts_log.append((mk, f"quota-exhausted HTTP{status}", body))
             continue
         if is_auth_error(status):
             if KEY_STATS:

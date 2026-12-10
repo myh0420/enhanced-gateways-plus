@@ -15,6 +15,8 @@
   C. /v1/models 不暴露非对话模型
   D. X-EG-NoCache: 不读缓存、不写缓存
   E. 自动化同步不新增非对话模型
+  G. 402/403 配额耗尽识别为 quota_exhausted(非鉴权错/非 unknown 4xx)
+  (2026-12-10 补充: 生图模型 seedream / tool-call-only 模型混进 chat 池 -> 400)
 供 CI / 手工复跑: python tests/selftest_p9_junk_models.py
 """
 import json
@@ -52,6 +54,18 @@ def test_classifier():
         ("A8 视觉对话模型不误判", "qwen2.5-vl-72b-instruct:free", False),
         ("A9 agnes 不误判", "agnes-2.5-flash", False),
         ("A10 空名不误判", "", False),
+        # 2026-12-10: 生图/生视频模型混进 chat 池 -> HTTP 400
+        ("A14 doubao-seedream 生图被识别", "doubao-seedream-5.0-pro", True),
+        ("A15 flux 生图被识别", "black-forest-labs/flux.1-schnell", True),
+        ("A16 cogview 生图被识别", "cogview-3-flash", True),
+        ("A17 kling 生视频被识别", "kling-v1", True),
+        ("A18 视觉对话模型不误判", "gemini-2.5-flash", False),
+        ("A19 qwen-vl 不误判", "qwen2.5-vl-72b-instruct", False),
+        ("A20 gpt-4o 不误判", "gpt-4o-2024-08-06", False),
+        # 2026-12-10: tool-call-only 模型发普通文本 -> HTTP 400
+        ("A21 scaledown/toolcall 被识别", "scaledown/toolcall:free", True),
+        ("A22 tool-call 连字符被识别", "vendor/tool-call-v2", True),
+        ("A23 普通带 tool 字样的对话模型不误判", "qwen3-tool-preview", False),
     ]
     for name, model, exp in cases:
         check(name, G.is_non_chat_model(model) is exp, "model=%s got=%s" % (model, G.is_non_chat_model(model)))
@@ -96,6 +110,14 @@ def test_candidates():
         G.reset_outb()
         got = sorted({c["model"] for c in G.build_candidates()})
         check("B1 候选里只剩普通对话模型", got == ["Qwen/Qwen3.5-27B"], "got=%s" % got)
+
+        # 2026-12-10: 生图 / tool-call-only 模型不该进 chat 候选池
+        G.CFG = _cfg_with_members([
+            "doubao-seedream-5.0-pro", "scaledown/toolcall:free",
+            "kling-v1", "Qwen/Qwen3.5-27B",
+        ])
+        got2 = sorted({c["model"] for c in G.build_candidates()})
+        check("B3 生图与 toolcall 模型被剔出候选池", got2 == ["Qwen/Qwen3.5-27B"], "got=%s" % got2)
 
         # 判分模型全被剔掉时, 候选不应为空到让人误判为「网关挂了」
         G.CFG = _cfg_with_members(["opencompass/CompassJudger-1-32B-Instruct"])
@@ -191,6 +213,24 @@ def test_sync_skip():
         G.CFG = old_cfg
 
 
+def test_quota_402():
+    """2026-12-10: novai::glm-5 返回 402 Insufficient balance 必须识别为配额耗尽,
+    不能落进 unknown 4xx 签名递进(那样第 3 次才标死, 前两次白白重试)。"""
+    import gw_core
+
+    body_402 = '{"error": {"message": "Insufficient balance. Please top up.", "type": "insufficient_quota", "code": 402}}'
+    check("G1 402 insufficient_quota 识别为配额耗尽",
+          gw_core.is_quota_error(402, body_402) is True)
+    check("G2 402 不当成鉴权错",
+          gw_core.is_auth_error(402, body_402) is False)
+    # 日志里的 403 insufficient_user_quota 同样识别
+    check("G3 403 insufficient_user_quota 识别",
+          gw_core.is_quota_error(403, '{"error":"insufficient_user_quota"}') is True)
+    # 普通 400 不该被误判成配额错
+    check("G4 普通 400 不误判为配额错",
+          gw_core.is_quota_error(400, '{"error":"bad request"}') is False)
+
+
 def test_pipeline_warn_reroute():
     """管线侧 _warn_reroute 只读头, 不改变调用结果。"""
     sys.path.insert(0, os.path.join(os.path.dirname(ROOT), "shuohao-studio-next", "webapp"))
@@ -224,6 +264,8 @@ def main():
     test_no_cache()
     print("== E. 自动同步 ==")
     test_sync_skip()
+    print("== G. 402 配额耗尽识别 ==")
+    test_quota_402()
     print("== F. 管线改路由留痕 ==")
     test_pipeline_warn_reroute()
     print("\nPASS %d / FAIL %d" % (len(PASS), len(FAIL)))
