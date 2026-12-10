@@ -4920,6 +4920,8 @@
           "reasoning": false,
           "order": 101,
           "auto": true,
+          "enabled": false,
+          "disabled_reason": "not a chat model (400: call /v1/systemone instead) (2026-12-10)",
           "capabilities": [
             "text"
           ]
@@ -4932,6 +4934,8 @@
           "reasoning": false,
           "order": 102,
           "auto": true,
+          "enabled": false,
+          "disabled_reason": "not a chat model (400: call /v1/systemone instead) (2026-12-10)",
           "capabilities": [
             "text"
           ]

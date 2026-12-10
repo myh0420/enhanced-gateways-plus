@@ -16,7 +16,8 @@
   D. X-EG-NoCache: 不读缓存、不写缓存
   E. 自动化同步不新增非对话模型
   G. 402/403 配额耗尽识别为 quota_exhausted(非鉴权错/非 unknown 4xx)
-  (2026-12-10 补充: 生图模型 seedream / tool-call-only 模型混进 chat 池 -> 400)
+  H. 健康巡检 _classify_probe 把「模型类型不匹配」归结构性错误, 同步/巡检阶段即禁用
+  (2026-12-10 补充: 生图模型 seedream / tool-call-only / amd d3 系统模型混进 chat 池 -> 400)
 供 CI / 手工复跑: python tests/selftest_p9_junk_models.py
 """
 import json
@@ -231,6 +232,40 @@ def test_quota_402():
           gw_core.is_quota_error(400, '{"error":"bad request"}') is False)
 
 
+def test_non_chat_probe_classification():
+    """2026-12-10 根源修复: 健康巡检 _classify_probe 必须把「模型类型不匹配」
+    归为结构性错误(UNSUPPORTED, 属 _HEALTH_BAD_KINDS), 从而在同步/巡检阶段
+    就 enabled=false 从根源剔除, 而不是运行时撞 400 再事后补救。
+
+    覆盖 amd d3/d3-flash(not a chat model)、toolcall-only、生图模型误入 chat;
+    并保证普通 400 / 上游路由故障 / 402 欠费 / 限流 不被误判为结构性错误。
+    """
+    import free_llm_gateway as G
+
+    bad = G._HEALTH_BAD_KINDS
+    cases = [
+        ("H1 amd d3 非 chat 归结构性错误", 400,
+         {"error": {"message": "Model d3 is not a chat model; call /v1/systemone instead of /v1/chat/completions"}}, True),
+        ("H2 d3-flash 同类", 400,
+         {"error": {"message": "Model d3-flash is not a chat model; call /v1/systemone instead"}}, True),
+        ("H3 toolcall-only 归结构性错误", 400,
+         {"error": {"message": "The toolcall model requires a non-empty 'tools' array"}}, True),
+        ("H4 生图模型误入归结构性错误", 400,
+         {"error": {"message": "Model is a image generation model. Use POST /v1/images/generations instead."}}, True),
+        ("H5 普通 400 不禁用", 400,
+         {"error": {"message": "bad request"}}, False),
+        ("H6 上游路由故障不禁用", 400,
+         {"error": {"message": "routed_dp_rank=2 out of range [0, 1)"}}, False),
+        ("H7 402 欠费维持软处理(用户选择只冷却)", 402,
+         {"error": {"message": "Insufficient balance. Please top up.", "type": "insufficient_quota"}}, False),
+        ("H8 限流不禁用", 429,
+         {"error": {"message": "rate limit exceeded"}}, False),
+    ]
+    for name, status, body, exp_bad in cases:
+        kind, _detail = G._classify_probe(status, body)
+        check(name, (kind in bad) is exp_bad, "kind=%s" % kind)
+
+
 def test_pipeline_warn_reroute():
     """管线侧 _warn_reroute 只读头, 不改变调用结果。"""
     sys.path.insert(0, os.path.join(os.path.dirname(ROOT), "shuohao-studio-next", "webapp"))
@@ -266,6 +301,8 @@ def main():
     test_sync_skip()
     print("== G. 402 配额耗尽识别 ==")
     test_quota_402()
+    print("== H. 健康巡检-模型类型不匹配根源识别 ==")
+    test_non_chat_probe_classification()
     print("== F. 管线改路由留痕 ==")
     test_pipeline_warn_reroute()
     print("\nPASS %d / FAIL %d" % (len(PASS), len(FAIL)))

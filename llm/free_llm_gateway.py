@@ -2020,12 +2020,22 @@ def _classify_probe(status, body):
         txt, re.I))
     unsupported = bool(re.search(
         r"no\s*provider\s*supported|unsupported\s*model|不支持该模型", txt, re.I))
+    # 2026-12-10: 结构性「模型类型不匹配」错误 —— 这类模型放在 chat 池里
+    # 永远不可能成功(400), 必须在同步/健康巡检阶段就 enabled=false 从根源剔除,
+    # 而不是等运行时撞到 400 再事后补救。
+    #   * amd d3/d3-flash: "Model d3 is not a chat model; call /v1/systemone instead"
+    #   * kilo scaledown/toolcall: "requires a non-empty 'tools' array"
+    #   * 生图模型误入 chat: "Model is a image generation model, use /v1/images/..."
+    wrong_type = bool(re.search(
+        r"not\s+a\s+chat\s+model|use\s+post\s+/v1/images|"
+        r"image\s+generation\s+model|requires\s+a\s+non-empty\s+['\"]?tools['\"]?\s*array|"
+        r"call\s+/v1/\S+\s+instead\s+of", txt, re.I))
     gone = bool(re.search(
         r"invalid\s*model|model\s*not\s*found|does\s*not\s*exist|"
         r"model.*(unavailable|deprecat)", txt, re.I))
     if status in (401, 403):
         return ("PAID" if paid else "NOACCESS"), _err_brief(body)
-    if unsupported:
+    if wrong_type or unsupported:
         return "UNSUPPORTED", _err_brief(body)
     if gone:
         return "GONE", _err_brief(body)
