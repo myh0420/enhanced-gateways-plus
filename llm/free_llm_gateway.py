@@ -2247,6 +2247,14 @@ def build_candidates():
                 m2["_key"] = key_val
                 m2["_key_id"] = key_id
                 m2["_fallback_model"] = fallback
+                # 组/成员偏好分 (auto 路由的档内排序依据, 高者优先)。
+                # 成员级 priority 覆盖组级; 都没有就是 0, 与历史行为完全一致。
+                try:
+                    m2["_priority"] = int(m.get("priority")
+                                          if m.get("priority") is not None
+                                          else (g.get("priority") or 0))
+                except (TypeError, ValueError):
+                    m2["_priority"] = 0
                 # P6: 输出天花板 —— 成员静态字段优先，其次查运行时观测库。
                 # 未知(0) 表示「上游没公布也没观测到」，路由层不做硬筛。
                 if not m2.get("out_max"):
@@ -2478,9 +2486,18 @@ def _handle_chat_raw(payload, handler=None):
     if _cap_mode:
         candidates = _cap["ranked"]
         if LOG:
-            LOG.info("capability-route: requested=%s need=%s reason=%s -> %s (fit=%d)",
+            LOG.info("capability-route: requested=%s need=%s reason=%s -> %s (fit=%d, prio=%d)",
                      _cap["requested"] or "(auto)", _cap["need"], _cap["reason"],
-                     _cap["selected"] or "-", _cap["fit"])
+                     _cap["selected"] or "-", _cap["fit"],
+                     int(_cap.get("selected_priority") or 0))
+    elif (_cap.get("auto") and _cap.get("reason") == "no_budget"
+          and int(_cap.get("selected_priority") or 0) > 0):
+        # 没写 max_tokens 的短请求: 没有预算信号可筛, 但组偏好仍要生效,
+        # 否则"让某组当首选"只在大请求上有效、小请求静默回到随机轮转。
+        candidates = _cap["ranked"]
+        if LOG:
+            LOG.info("capability-route: requested=(auto) need=0 reason=group_priority -> %s (prio=%d)",
+                     _cap["selected"] or "-", int(_cap.get("selected_priority") or 0))
 
     # 用户直接指定了模型 ID: 精确匹配，跳过 fallback 链
     # P14: auto 别名 / 点名装不下时跳过精确匹配，改用能力重排后的 fallback 链，
@@ -3373,9 +3390,18 @@ class Handler(BaseHTTPRequestHandler):
         if _cap2["reason"] in ("auto_capability", "output_budget_downgrade"):
             candidates = _cap2["ranked"]
             if LOG:
-                LOG.info("capability-route(stream): requested=%s need=%s reason=%s -> %s",
+                LOG.info("capability-route(stream): requested=%s need=%s reason=%s -> %s (prio=%d)",
                          _cap2["requested"] or "(auto)", _cap2["need"], _cap2["reason"],
-                         _cap2["selected"] or "-")
+                         _cap2["selected"] or "-",
+                         int(_cap2.get("selected_priority") or 0))
+        elif (_cap2.get("auto") and _cap2.get("reason") == "no_budget"
+              and int(_cap2.get("selected_priority") or 0) > 0):
+            candidates = _cap2["ranked"]
+            if LOG:
+                LOG.info("capability-route(stream): requested=(auto) need=0 "
+                         "reason=group_priority -> %s (prio=%d)",
+                         _cap2["selected"] or "-",
+                         int(_cap2.get("selected_priority") or 0))
         # 可选: 组声明 pin_exact_on_stream=true 时, 把用户显式指定的模型排到最前。
         # 默认关闭 => 未声明该字段的组, 流式行为与改动前完全一致 (零副作用)。
         # 背景: 流式分支没有非流式那条「user-specified 精确匹配」逻辑, 指定模型会被

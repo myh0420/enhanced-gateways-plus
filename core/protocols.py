@@ -328,8 +328,28 @@ def _responses_to_openai(p):
     if ins:
         out["messages"].append({"role": "system", "content": str(ins)})
 
-    def parts_to_text(parts):
-        texts = []
+    def _img_url(b):
+        """input_image / image_url part -> URL 字符串。
+
+        Responses 的 input_image 是 {"type":"input_image","image_url":"https://..."},
+        也接受 {"image_url":{"url":...}} 与 data: base64。取不到就当没有图。
+        """
+        u = b.get("image_url")
+        if isinstance(u, dict):
+            u = u.get("url")
+        if not u:
+            u = b.get("url")
+        return str(u) if u else ""
+
+    def parts_to_content(parts, allow_images=True):
+        """Responses content part 列表 -> chat content。
+
+        纯文本时返回字符串（与改动前逐字一致，零副作用）；出现图片且允许时
+        返回 content 数组，把 input_image/image_url 转成 chat 的 image_url part。
+        此前一律降级成字面量 "[image]"，上游根本没看到图，视觉任务静默退化成
+        纯文本 —— 调用方拿到的是"模型说没看到图片"，很难归因到协议转换。
+        """
+        texts, images = [], []
         for b in parts or []:
             if not isinstance(b, dict):
                 texts.append(str(b))
@@ -337,11 +357,22 @@ def _responses_to_openai(p):
             t = b.get("type")
             if t in ("input_text", "output_text", "text"):
                 texts.append(str(b.get("text", "")))
-            elif t == "image_url":
-                texts.append("[image]")
-            elif t == "input_image":
-                texts.append("[image]")
-        return "\n".join(texts)
+            elif t in ("input_image", "image_url"):
+                u = _img_url(b) if allow_images else ""
+                if u:
+                    one = {"type": "image_url", "image_url": {"url": u}}
+                    det = b.get("detail")
+                    if det:
+                        one["image_url"]["detail"] = det
+                    images.append(one)
+                else:
+                    texts.append("[image]")
+            elif t in ("input_file", "file"):
+                texts.append("[file]")
+        if not images:
+            return "\n".join(texts)
+        head = [{"type": "text", "text": "\n".join(texts)}] if texts else []
+        return head + images
 
     inp = p.get("input")
     if isinstance(inp, str):
@@ -381,7 +412,9 @@ def _responses_to_openai(p):
                 role = "system"
             content = item.get("content")
             if isinstance(content, list):
-                content = parts_to_text(content)
+                # 图片只在 user/assistant 里才是合法内容；system/developer 里
+                # 仍按文本展开，避免把图片塞进上游不接受的 message 结构。
+                content = parts_to_content(content, allow_images=(role == "user"))
             out["messages"].append({"role": role, "content": content or ""})
 
     if p.get("max_output_tokens") is not None:

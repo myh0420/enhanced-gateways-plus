@@ -20,9 +20,11 @@
 排序口径
 --------
 fit(out_max >= need) > unknown(未观测, 放行) > too_small(已知不够, 末尾)。
-组内保持调用方给的候选顺序（含 round-robin 打乱），保证同档内有轮询随机性、
-不会每次都撞同一个上游。死局（fit 和 unknown 都没有）时保持原顺序 best-effort，
-不误杀全部请求（与 P6 输出预算硬筛的死局兜底同口径）。
+档内先按 priority(组/成员偏好分, 高者优先)稳定排序, 同优先级保持调用方给的
+候选顺序（含 round-robin 打乱）, 保证同档内有轮询随机性、不会每次都撞同一个上游。
+priority 只在档内生效: 装不下的成员不会因为优先级高就跳到 fit 前面（那是 P6
+输出预算判定的职责）。死局（fit 和 unknown 都没有）时按 priority + 原顺序
+best-effort，不误杀全部请求（与 P6 输出预算硬筛的死局兜底同口径）。
 
 纯标准库，无副作用。
 """
@@ -53,6 +55,31 @@ def member_desc(member):
         return None
     g = member.get("_group") or {}
     return "%s::%s" % (g.get("name") or "?", member.get("model") or "?")
+
+
+def priority_of(member):
+    """组/成员偏好分, 越大越优先; 缺省 0。
+
+    取值顺序: 成员 _priority (build_candidates 从组成员/组级 priority 注入)
+    -> 成员 priority -> 0。异常一律当 0, 不让一个写坏的字段影响路由。
+    """
+    m = member or {}
+    v = m.get("_priority")
+    if v is None:
+        v = m.get("priority")
+    try:
+        return int(v or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _prefer(seq):
+    """同档内按优先级稳定重排: 高分在前, 同分保持传入顺序(即保留轮转随机性)。
+
+    优先级只在 "档内" 生效 —— 装不下的成员不会因为优先级高就跳到 fit 前面,
+    那是 P6 输出预算判定的职责, 两者不能互相覆盖。
+    """
+    return sorted(seq, key=lambda m: -priority_of(m))
 
 
 def plan(candidates, model, need, hard=True):
@@ -89,11 +116,19 @@ def plan(candidates, model, need, hard=True):
         "auto": auto, "downgraded": False, "requested": req,
         "need": need, "ranked": cands, "fit": len(cands),
         "selected": member_desc(cands[0]) if cands else None,
+        "selected_priority": priority_of(cands[0]) if cands else 0,
         "deadlock": False,
         "reason": "no_budget",
     }
-    # 没写 max_tokens：没有输出预算信号，auto 也无从筛选，保持原顺序。
+    # 没写 max_tokens：没有输出预算信号，auto 也无从筛选。
+    # 但组偏好仍然生效（否则"让某个组当首选"在短请求上会静默失效）：
+    # 无 priority 的候选全部是 0 分，稳定排序后顺序逐字不变 —— 零副作用。
     if need <= 0:
+        if auto:
+            ranked = _prefer(cands)
+            base.update({"ranked": ranked,
+                         "selected": member_desc(ranked[0]) if ranked else None,
+                         "selected_priority": priority_of(ranked[0]) if ranked else 0})
         return base
 
     # 点名模式：先看点名模型装不装得下。
@@ -119,19 +154,20 @@ def plan(candidates, model, need, hard=True):
             fit.append(m)           # 已知装得下：首选
         else:
             small.append(m)         # 已知不够：垫底
-    ranked = fit + unknown + small
+    ranked = _prefer(fit) + _prefer(unknown) + _prefer(small)
     # 死局：所有成员 out_max 已知且都 < need，无人能一次承接。
     # 保持原顺序 best-effort，同时置 deadlock=True 让网关明确报错，
     # 不再静默截断成半截 JSON 骗调用方解析失败（续写拼接由上层另做）。
     deadlock = not fit and not unknown
     if deadlock:
-        ranked = cands
+        ranked = _prefer(cands)
 
     base.update({
         "downgraded": downgraded,
         "ranked": ranked,
         "fit": len(fit) + len(unknown),
         "selected": member_desc(ranked[0]) if ranked else None,
+        "selected_priority": priority_of(ranked[0]) if ranked else 0,
         "deadlock": deadlock,
         "reason": "auto_capability" if auto else "output_budget_downgrade",
     })
