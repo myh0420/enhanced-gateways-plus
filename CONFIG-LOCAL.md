@@ -295,3 +295,17 @@ build_candidates(model_filter="agnes-video-2.5-flash")
 **10.4 下载原子性**：`gw_core.download_to_file()` 改为流式写 `xxx.mp4.part` 再 `os.replace()` 改名。中途被杀不会留下截断 mp4；启动时清理输出目录残留 `.part`。内存占用也从"整段读入"降到 1MB 分块。
 
 **10.5 测试**：`tests/selftest_p26_queue_rounds.py` 扩到 16 项，新增 R11（停机时长从超时里扣除 / 无补偿照旧超时）、R12（`_drain_wait` 等在飞清空、无在飞立即返回）、R13（下载失败不留 `.mp4` / `.part`）。
+
+## 十一、组偏好 priority / Responses 图片透传（2026-12-15）
+
+**11.1 为什么做**：`model=auto` 此前只按 `out_max` 适配度分档，档内顺序完全由 round-robin 决定，"让某个组当首选"没有任何开关。实测 agnes 首 pick 只有 0.9%：看着配置在、key 通，实际几乎不接单。另一头，Responses 适配把 `input_image` 一律转成字面量 `"[image]"`，上游根本没看到图，视觉请求静默退化成纯文本。
+
+**11.2 priority 语义**：配置里给组（或成员）加 `"priority": 100`（缺省 0，成员覆盖组级）。`shared/capability_route.py` 在**档内**按 priority 降序稳定排序，同优先级保持轮转随机性；优先级不跨档 —— 装不下的成员不会因为优先高就抢到 fit 前面（那是输出预算判定的职责）。没写 `max_tokens` 的 auto 短请求同样生效（否则"首选"只在大请求上有效，小请求静默回随机轮转）。日志新增 `prio=` 与 `reason=group_priority`。
+
+**11.3 本机配置**：`llm/gateway-config.json` 的 `agnes` 与 `agnes-cn` 两组加 `"priority": 100`；两组的 `agnes-3.0-flash` 成员补 `out_max: 65536`、`vision: true`、`capabilities: ["text","image"]`（依据官方规格：上下文 512K、最大输出 65,536、输入含图像 URL 与视频画面）。**这些只在本机配置里，仓库不跟踪**；换机/重装后要手动补，否则 agnes 会退回 unknown 档、排到 80 位之后。
+
+**11.4 Responses 图片透传**：`core/protocols._responses_to_openai` 的 `input_image`/`image_url` 转成 chat 的 `image_url` content part（支持 http(s) 与 `data:` base64，`detail` 透传）；system/developer 消息里的图仍按 `"[image]"` 文本展开。纯文本输入路径逐字不变。
+
+**11.5 测试**：`tests/selftest_p27_group_priority.py` 36 项（档内优先不跨档 / 无 priority 零副作用 / 脏值不崩 / build_candidates 注入 / 图片透传含 detail 与 system 例外 / Responses 其余字段回归）。回归：p14 40、p22 23、p6 33、p20 34、p9 47 全过。
+
+**11.6 真机验证**：`auto` 请求日志 `capability-route: ... -> agnes-cn::agnes-3.0-flash (fit=218, prio=100)`，attempt 1 成功；`/v1/responses` 带两帧 `input_image`（data URI）回答 `红色, 蓝色`，`input_tokens=305`；流式 `capability-route(stream) ... prio=100`，SSE 正常到 `[DONE]`。
