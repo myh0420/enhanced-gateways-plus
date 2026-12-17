@@ -144,6 +144,10 @@
     {
       "name": "agnes-video",
       "keyframe_drop_aspect_ratio": true,
+      "reference_limits": {
+        "_note": "真实契约: images 最多 5 张, 超了整请求 400 invalid_request (max_images=5)。0=不限。成员级 reference_limits 可覆盖本组。",
+        "images": 5
+      },
       "_note": "Agnes agnes-video-2.5-flash: 免费但队列常满(503 video_queue_full). 提交 POST /videos, 轮询 GET /agnesapi?video_id=. 正确参数: mode=text、seconds 传字符串、size=720P.",
       "shared_daily_limit": 0,
       "base_url": "https://apihub.agnes-ai.com/v1",
@@ -230,6 +234,10 @@
     {
       "name": "agnes-cn-video",
       "_note": "Agnes 国内站 agnes-video-2.5-flash：域名 api.agnes-ai.cn，与国际站是不同 key 池。提交 POST /videos，轮询 GET /agnesapi?video_id=。",
+      "reference_limits": {
+        "_note": "同国际站: images 最多 5 张, 超了整请求 400 invalid_request (max_images=5)。0=不限。",
+        "images": 5
+      },
       "shared_daily_limit": 0,
       "base_url": "https://api.agnes-ai.cn/v1",
       "endpoint": "/videos",

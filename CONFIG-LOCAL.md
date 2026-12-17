@@ -309,3 +309,19 @@ build_candidates(model_filter="agnes-video-2.5-flash")
 **11.5 测试**：`tests/selftest_p27_group_priority.py` 36 项（档内优先不跨档 / 无 priority 零副作用 / 脏值不崩 / build_candidates 注入 / 图片透传含 detail 与 system 例外 / Responses 其余字段回归）。回归：p14 40、p22 23、p6 33、p20 34、p9 47 全过。
 
 **11.6 真机验证**：`auto` 请求日志 `capability-route: ... -> agnes-cn::agnes-3.0-flash (fit=218, prio=100)`，attempt 1 成功；`/v1/responses` 带两帧 `input_image`（data URI）回答 `红色, 蓝色`，`input_tokens=305`；流式 `capability-route(stream) ... prio=100`，SSE 正常到 `[DONE]`。
+
+## 十二、视频参考素材上限（2026-12-17，已入仓库）
+
+**12.1 为什么做**：agnes 视频单次 `images` 最多 5 张，第 6 张起整请求 400 `invalid_request`（`data.max_images=5`，国内站中文同义「images 数量不能超过 5」）。此前网关原样转发，调用方一旦送 6 张，5 把 key（国际站 k0/k1/k2 + 国内站 k0/k1）会逐个撞同一个 400，白跑 1m17s–3m47s 后任务记「失败」。调用方已自己压到 5 张，但网关侧不能依赖调用方自觉：任何人接进来都能触发这三分钟空转。
+
+**12.2 语义**：上限写在配置 `reference_limits` 里，按 **顶层 → 组 → 成员** 三层合并，后者覆盖前者；只有显式写了某键（且非 `None`）才生效，`0` = 该层明确"不限"，脏值（负数/非数字）跳过当没配。字段映射到三类预算：`images`/`reference_images` → 图片，`reference_videos` → 视频，`audios`/`reference_audios` → 音频，三类各自独立计数。超限时按**调用方给的顺序保留前 N 项**（顺序即优先级），所以调用方"人物+场景优先、关键帧仅余量"的排法天然生效。
+
+**12.3 留痕（不做静默截断）**：三处同时留 —— ① 日志 `WARNING images 超出模型参考上限(5): 6 -> 5, 丢弃 1 项(保留前 5 项)`；② 转发体内部字段 `_eg_ref_capped = {字段: {kept, dropped, limit}}`（进任务 JSON，便于事后追为什么少了一张）；③ `_strip_internal()` 在两处 `http_post_json` 前剥掉所有下划线前缀键，内部留痕绝不发往上游。
+
+**12.4 位置**：`normalize_video_params()` 里放在 `gw_core.prepare_neg_for_member()` 之后、`_shrink_ref_images()` 之前 —— 已注定要丢的图不必先做 700KB 重编码。
+
+**12.5 本机/仓库配置**：`agnes-video`、`agnes-cn-video` 两组各加 `"reference_limits": {"images": 5}`（带 `_note`，`_note` 只作注释，代码忽略）。`zhipu-video` / `novai-video` / `local-comfyui-wan` 未设，零影响。
+
+**12.6 测试**：`tests/selftest_p28_video_ref_limits.py` 29 项（截断与不变 / 三层覆盖 / 显式 0 / 脏值 / 三类独立与 `reference_images` 共享图片预算 / 端到端 normalize 6→5 / `_strip_internal` 剥净 / 真实配置核对 / mode 互斥不回归）。回归：p12 26、p18 9、p26 16、p11 35 全过。
+
+**12.7 真机验证**：graceful 重启后（`graceful=true, stopped=true`）发 6 张图探针，日志出现 `images 超出模型参考上限(5): 6 -> 5, 丢弃 1 项(保留前 5 项)`，上游报错从"图片超过 5 张"变成"单边像素需 256–5760"，证明送到上游的已是 5 张。另有独立事实：agnes 对 `images` 里每张图的**边长**要求 256–5760 px，过小的探针图会被同样的 400 挡下。

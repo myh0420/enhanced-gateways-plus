@@ -273,6 +273,74 @@ def logw(msg, *a):
     _emit(logging.WARNING, msg, a)
 
 
+# ---------------------------------------------------------------- 参考素材上限
+# 各家视频模型对「参考素材数量」有硬上限, 超了不是截断而是整请求 400:
+#   agnes /v1/videos: images cannot contain more than 5 items (max_images=5)
+# 后果很贵: 5 把 key 各打一次 400, 一次任务白等 1~3 分钟, 面板上还显示成"失败"。
+# 所以按「模型」配上限, 在网关侧按调用方给的顺序截断(前 N 项保留 = 调用方优先级),
+# 并且**留痕**: 日志 WARNING + 任务 JSON 的 params._eg_ref_capped, 不静默换答案。
+_REF_KINDS = ("images", "videos", "audios")
+
+
+def _reference_limits(member):
+    """参考素材上限: 顶层 -> 组 -> 成员, 后者覆盖前者; 0/缺失=不限。
+
+    配置形态 (三个层级都支持, 键名一致):
+        "reference_limits": {"images": 5, "videos": 0, "audios": 0}
+    显式写 0 表示该层明确"不限", 用来覆盖上层的限制。
+    """
+    member = member or {}
+    lim = {k: 0 for k in _REF_KINDS}
+    layers = [
+        CFG.get("reference_limits"),
+        (member.get("_group") or {}).get("reference_limits"),
+        member.get("reference_limits"),
+    ]
+    for src in layers:
+        if not isinstance(src, dict):
+            continue
+        for k in _REF_KINDS:
+            if k not in src or src.get(k) is None:
+                continue
+            try:
+                v = int(src[k])
+            except (TypeError, ValueError):
+                continue
+            if v >= 0:
+                lim[k] = v
+    return lim
+
+
+def _cap_reference_arrays(out, member):
+    """把参考素材数组截到模型上限, 前 N 项保留(顺序即调用方优先级)。"""
+    lim = _reference_limits(member)
+    capped = {}
+    # 数组字段 -> 上限类别。reference_images 与 images 同属"图片"预算。
+    for key, kind in (("images", "images"),
+                      ("reference_images", "images"),
+                      ("reference_videos", "videos"),
+                      ("audios", "audios"),
+                      ("reference_audios", "audios")):
+        cap = lim.get(kind) or 0
+        arr = out.get(key)
+        if not cap or not isinstance(arr, list) or len(arr) <= cap:
+            continue
+        dropped = len(arr) - cap
+        out[key] = arr[:cap]
+        capped[key] = {"kept": cap, "dropped": dropped, "limit": cap}
+        logw("%s 超出模型参考上限(%d): %d -> %d, 丢弃 %d 项(保留前 %d 项)",
+             key, cap, len(arr), cap, dropped, cap)
+    if capped:
+        # 下划线前缀: 只做内部留痕, 发上游前由 _strip_internal 剥掉
+        out["_eg_ref_capped"] = capped
+    return out
+
+
+def _strip_internal(fwd):
+    """剥掉网关内部键(下划线前缀), 绝不发往上游。"""
+    return {k: v for k, v in (fwd or {}).items() if not str(k).startswith("_")}
+
+
 # ---------------------------------------------------------------- 参考图预处理
 # 首尾帧 / 参考图如果以 base64 直接进请求体, 大图同样会把 body 撑爆 (agnes 1MB 级断连)。
 # 这里只压 data URI 与裸 base64; http(s) URL 由上游自己下载, body 很小, 不动。
@@ -286,13 +354,14 @@ def _shrink_ref_images(out):
             nv = IMGSHRINK.maybe_shrink_value(v, lim, True, log, logw, where=k)
             if nv is not v:
                 out[k] = nv
-    ri = out.get("reference_images")
-    if isinstance(ri, list):
-        out["reference_images"] = [
-            IMGSHRINK.maybe_shrink_value(x, lim, True, log, logw,
-                                         where="reference_images[%d]" % i)
-            if isinstance(x, str) else x
-            for i, x in enumerate(ri)]
+    for key in ("reference_images", "images"):
+        v = out.get(key)
+        if isinstance(v, list):
+            out[key] = [
+                IMGSHRINK.maybe_shrink_value(x, lim, True, log, logw,
+                                             where="%s[%d]" % (key, i))
+                if isinstance(x, str) else x
+                for i, x in enumerate(v)]
     return out
 
 
@@ -374,6 +443,12 @@ def normalize_video_params(payload, member):
         if p.get(_k):
             out[_k] = p[_k]
 
+    # agnes 的多图参考字段是 images（数组）；reference_images 是网关内部的一致性字段，
+    # 直接透给 agnes 会 400 "not an allowed request field"。调用方（shuohao ⑨）显式传
+    # images 时原样收下，由下面的「模式互斥保护」按 mode 决定保留还是剥掉。
+    if isinstance(p.get("images"), list) and p["images"]:
+        out["images"] = list(p["images"])
+
     # 模式推断 (agnes 契约对齐):
     #   - 显式 mode 优先;
     #   - reference_images(多图参考) -> reference;
@@ -401,7 +476,7 @@ def normalize_video_params(payload, member):
             out["mode"] = "text"
         else:
             out["mode"] = "text"  # 未知值兜底为 text, 绝不把非法值透传给上游
-    elif p.get("reference_images"):
+    elif p.get("images") or p.get("reference_images"):
         out["mode"] = "reference"
     elif p.get("image") or p.get("image_url") or p.get("first_frame") or p.get("last_frame"):
         # 图字段已由上面的统一收集 + 下面的透传白名单收好, 这里只定模式。
@@ -423,7 +498,8 @@ def normalize_video_params(payload, member):
 
     # 组级/一致性注入的 reference_images 也应触发 reference 模式 (当调用方未显式指定 mode 时)
     _mode = str(out.get("mode", "text")).lower()
-    if "mode" not in (payload or {}) and out.get("reference_images") and _mode == "text":
+    if "mode" not in (payload or {}) and (out.get("reference_images") or out.get("images")) \
+            and _mode == "text":
         _mode = "reference"
         out["mode"] = "reference"
 
@@ -439,9 +515,10 @@ def normalize_video_params(payload, member):
     elif _mode == "keyframe":
         out.pop("reference_images", None)
         out.pop("reference_videos", None)
+        out.pop("images", None)
     else:  # text
         for _k in ("first_frame", "last_frame", "image", "image_url",
-                   "reference_images", "reference_videos"):
+                   "reference_images", "reference_videos", "images"):
             out.pop(_k, None)
 
     # 成员级参数覆写 —— 把各家契约差异留在配置里 (如智谱视频要 quality/with_audio/fps,
@@ -461,6 +538,8 @@ def normalize_video_params(payload, member):
         out.pop("aspect_ratio", None)
 
     out = gw_core.prepare_neg_for_member(out, member.get("_group"), member)
+    # 参考素材数量上限: 必须在 _shrink_ref_images 之前 —— 已经要丢的图不必先压缩。
+    out = _cap_reference_arrays(out, member)
     # 最后一步: 把首尾帧/参考图里超标的 base64 压进上限 (URL 不动)
     out = _shrink_ref_images(out)
     return out
@@ -1084,7 +1163,7 @@ def submit_video(payload):
             started = time.time()
             with _group_lock(g.get("name")):
                 status, body, resp_headers = gw_core.http_post_json(
-                    url, _hdrs, fwd, timeout=timeout)
+                    url, _hdrs, _strip_internal(fwd), timeout=timeout)
             cost = round(time.time() - started, 2)
             _round_tried += 1
             submitted_total += 1
@@ -1188,6 +1267,14 @@ def submit_video(payload):
                                  or (status == 0
                                      and gw_core.is_transient_network(body))
                              )})
+
+            # 合同错误与 key / 域名无关：同一条 400（参数写错、参考图超限、mode 不被接受）
+            # 换 key、换域名只会把同一句错话重放 3~6 次。
+            # 2026-12-17 实测：⑨ 每段 6 张参考图，images>5 的 400 被 3 把 key × 2 个域名
+            # 重放，每段白烧 1~3 分钟才回失败。这里立刻收口，把上游原文交给调用方。
+            if kind == "invalid_request":
+                _stop[0] = True
+                break
 
         # 这一轮一个 POST 都没发出去(候选全在冷却里) → 先看是不是"队满冷却快到期"。
         # 2026-12-08 实测: 07:05:12 那次请求一个 POST 都没发 —— 上一分钟 07:04:33
@@ -1336,7 +1423,8 @@ def submit_video(payload):
                         # 不能把整个请求打成 500 (内部重试的承诺必须兜住).
                         fwd2 = normalize_video_params(payload, m)
                         with _group_lock(g.get("name")):
-                            rs2, body2, rh2 = gw_core.http_post_json(url, hdrs, fwd2, timeout=timeout)
+                            rs2, body2, rh2 = gw_core.http_post_json(
+                                url, hdrs, _strip_internal(fwd2), timeout=timeout)
                         cost2 = round(time.time() - started_rtime, 2)
                         if rs2 == 200:
                             if _aid:
