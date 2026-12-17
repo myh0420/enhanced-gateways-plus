@@ -325,3 +325,15 @@ build_candidates(model_filter="agnes-video-2.5-flash")
 **12.6 测试**：`tests/selftest_p28_video_ref_limits.py` 29 项（截断与不变 / 三层覆盖 / 显式 0 / 脏值 / 三类独立与 `reference_images` 共享图片预算 / 端到端 normalize 6→5 / `_strip_internal` 剥净 / 真实配置核对 / mode 互斥不回归）。回归：p12 26、p18 9、p26 16、p11 35 全过。
 
 **12.7 真机验证**：graceful 重启后（`graceful=true, stopped=true`）发 6 张图探针，日志出现 `images 超出模型参考上限(5): 6 -> 5, 丢弃 1 项(保留前 5 项)`，上游报错从"图片超过 5 张"变成"单边像素需 256–5760"，证明送到上游的已是 5 张。另有独立事实：agnes 对 `images` 里每张图的**边长**要求 256–5760 px，过小的探针图会被同样的 400 挡下。
+
+**12.8 为什么上限不靠"同步时拿"**：2026-12-17 真机拉了两个 agnes 站的 `/v1/models`，返回只有 `id` / `object` / `created` / `owned_by` / `supported_endpoint_types` —— 没有参考数量、没有 `max_seconds`、没有像素。OpenAI 的 `/models` 规范里也没有这些字段，所以"能拿到就填"在标准端点上永远填不上。真正的权威信号是 400 错误体：上游被拒时自己把数字写出来（`data.max_images=5` + `param`），而且必然会出现。
+
+**12.9 撞错学习（落库）**：`video/video-gateway.py` 加了 `_parse_ref_limit_error()` / `_learn_from_error()` / `_learned_*`。提交路径与二阶段重试路径收到 4xx 且属 `invalid_request` 时，从错误体里解析 `max_images` / `max_videos` / `max_audios`（也支持 `error.data` 嵌套、以及 message 里的 `more than N items`、"不能超过 N"/"最多 N" 中文回退），落到 `enh_state/ref_limits_learned.json`，记 `limit / source=upstream_error / field / param / observed(本次发出几张) / at_ts`。
+
+生效优先级 **手工 `reference_limits` > 学到值 > 不限**：手工只要显式写过某类（含显式 `0`=不限），该类就与学到值无关；学到值只填空，绝不覆盖人的判断。截断留痕里的 `source` 与日志都会写明 `manual` / `learned`。
+
+学到值带 TTL（`reference_limits_learned_ttl_days`，默认 30 天；显式 `0` = 不过期），上游放宽后不会永久卡旧值。查看 `GET /admin/ref_limits`（每个成员的生效上限与来源），清除 `POST /admin/ref_limits/clear`（body 可带 `group` / `model` / `kind`，空 body 全清）。
+
+**12.10 测试与真机验证**：`tests/selftest_p29_ref_limits_learn.py` 38 项（400 错误体解析 10 项 / 学习落库 10 项 / 优先级 6 项 / TTL 2 项 / 端到端截断与来源 5 项 / 清除 5 项）。p28 同步做了隔离（把 `LEARNED_PATH` 指向临时文件），否则真机学到值会让 p28 的"未配上限就不截断"假失败；p28 仍 29/29，回归 p12 26、p18 9、p26 16、p11 35、p27 36 全过。
+
+真机：agnes 队列当时全在 429/队满，用真上游制造 `max_images` 400 的时机不可控（探针请求 203s 全部落在冷却里，连 POST 都没发出去），所以改用**本地假上游**验证线路：临时插一个指向 `127.0.0.1:8790` 的 `probe-learn` 组，发 6 张图 → 网关收到 400 → 落库 `{limit:5, field:"max_images", observed:6}` → `/admin/ref_limits` 立刻显示该成员 `sources={images:"learned"}` → `clear` 删除 1 条 → 配置逐字节还原（组顺序、`images:5` 两处均未变）。这条链路验证的是"钩子确实挂在提交路径上"，单元测试验证的是解析与语义。

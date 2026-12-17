@@ -28,6 +28,7 @@ import json
 import logging
 import os
 import sys
+import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 for p in (ROOT, os.path.join(ROOT, "shared"), os.path.join(ROOT, "video")):
@@ -72,6 +73,16 @@ def main():
     v.LOG.addHandler(logging.NullHandler())
     v.CFG = {"default_seconds": 5, "default_resolution": "720P",
              "default_aspect_ratio": "16:9"}
+    # 隔离学到值(p29 那批): 本文件只验手工配置语义, 不能受真机 enh_state 里
+    # ref_limits_learned.json 影响, 否则 B5「未配上限时完全不截断」会假失败。
+    _iso = os.path.join(tempfile.gettempdir(), "eg_p28_learned_isolated.json")
+    try:
+        os.remove(_iso)
+    except OSError:
+        pass
+    v.LEARNED_PATH = _iso
+    v._learned_cache["sig"] = None
+    v._learned_cache["data"] = {}
 
     six = ["img%d" % i for i in range(6)]
 

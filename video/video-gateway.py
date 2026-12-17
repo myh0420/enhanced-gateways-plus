@@ -311,9 +311,326 @@ def _reference_limits(member):
     return lim
 
 
+def _strip_internal(fwd):
+    """剥掉网关内部键(下划线前缀), 绝不发往上游。"""
+    return {k: v for k, v in (fwd or {}).items() if not str(k).startswith("_")}
+
+
+# ------------------------------------------------------- 参考上限: 撞错学习(落库)
+# 为什么不是"同步时拿": 上游 /models 根本不返回容量字段。2026-12-17 实测 agnes
+# 两个站 (apihub.agnes-ai.cn / api.agnes-ai.cn) 的 /v1/models 只有
+#   id / object / created / owned_by / supported_endpoint_types
+# 没有参考数量、没有 max_seconds、没有像素。OpenAI 的 /models 规范里也没有这些。
+# 所以"能拿到就填"在标准端点上永远拿不到, 等于没做。
+#
+# 真正权威且必然出现的信号是 400 错误体 —— 上游自己把数字写出来了:
+#   {"code":"invalid_request","message":"images cannot contain more than 5 items",
+#    "data":{"max_images":5,"param":"images"}}
+# 于是照 shared/out_budget.py 学 out_max 的套路: 撞上一次就记住, 下次提前截断。
+#
+# 优先级: 手工 reference_limits(三层) > 学到值 > 不限(0)。手工值永不被学到值覆盖。
+# 学到值带 TTL(默认 30 天): 上游哪天放宽, 不会永久卡着旧上限。
+LEARNED_PATH = os.path.join(_EG_ROOT, "enh_state", "ref_limits_learned.json")
+_LEARNED_TTL_DEFAULT = 30          # 天; 配置 reference_limits_learned_ttl_days 可改
+_learned_lock = threading.Lock()
+_learned_cache = {"sig": None, "data": {}}
+
+
+def _learned_ttl_days():
+    raw = CFG.get("reference_limits_learned_ttl_days")
+    if raw is None:
+        raw = _LEARNED_TTL_DEFAULT
+    try:
+        v = float(raw)
+    except (TypeError, ValueError):
+        v = float(_LEARNED_TTL_DEFAULT)
+    return max(0.0, v)          # 0 = 不过期(显式 0 与"没配"要区分, 不能写成 or)
+
+
+def _learned_key(group, model):
+    return "%s|%s" % (group or "", model or "")
+
+
+def _learned_load(refresh=False):
+    """读学到值. 按 (路径, mtime) 缓存, 外部改了文件能自动跟上; TTL 过期的条目忽略。"""
+    try:
+        mtime = os.path.getmtime(LEARNED_PATH)
+    except OSError:
+        mtime = None
+    sig = (mtime, _learned_ttl_days())
+    if not refresh and _learned_cache["sig"] == sig:
+        return _learned_cache["data"]
+    entries = {}
+    if mtime is not None:
+        try:
+            with open(LEARNED_PATH, "r", encoding="utf-8") as f:
+                raw = json.load(f) or {}
+            entries = raw.get("entries") or {}
+            if not isinstance(entries, dict):
+                entries = {}
+        except Exception as e:
+            logw("学到值读取失败, 按无学到值处理: %r", e)
+            entries = {}
+    ttl = _learned_ttl_days()
+    now = time.time()
+    alive, expired = {}, 0
+    for k, ent in entries.items():
+        lims = (ent or {}).get("limits") or {}
+        keep = {}
+        for kind, rec in lims.items():
+            if kind not in _REF_KINDS or not isinstance(rec, dict):
+                continue
+            try:
+                limit = int(rec.get("limit"))
+            except (TypeError, ValueError):
+                continue
+            at = rec.get("at_ts")
+            if ttl > 0 and isinstance(at, (int, float)) and (now - at) > ttl * 86400:
+                expired += 1
+                continue
+            keep[kind] = rec
+        if keep:
+            alive[k] = {"limits": keep, "group": (ent or {}).get("group"),
+                        "model": (ent or {}).get("model")}
+    if expired:
+        log("学到值: %d 条已过 TTL(%.0f 天)被忽略", expired, ttl)
+    _learned_cache["sig"] = sig
+    _learned_cache["data"] = alive
+    return alive
+
+
+def _learned_save(all_entries):
+    """原子写回. 失败只告警, 绝不影响主流程。"""
+    os.makedirs(os.path.dirname(LEARNED_PATH), exist_ok=True)
+    tmp = LEARNED_PATH + ".tmp"
+    doc = {"version": 1,
+           "updated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+           "_note": "参考素材上限的错误学习结果: 上游 400 里报的 max_images/max_videos/"
+                    "max_audios。手工 reference_limits 优先于这里的值; 条目按 TTL 过期。"
+                    "POST /admin/ref_limits/clear 可清空。",
+           "entries": all_entries}
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(doc, f, ensure_ascii=False, indent=2)
+    os.replace(tmp, LEARNED_PATH)
+    _learned_cache["sig"] = None      # 下次读重新取 mtime
+
+
+def _learned_clear(group="", model="", kind=""):
+    """清学到值: 三个参数都可空, 空=该维度通配; 全空=清空。返回删除条数。"""
+    group = (group or "").strip()
+    model = (model or "").strip()
+    kind = (kind or "").strip()
+    removed = 0
+    with _learned_lock:
+        try:
+            with open(LEARNED_PATH, "r", encoding="utf-8") as f:
+                doc = json.load(f) or {}
+        except Exception:
+            doc = {}
+        entries = doc.get("entries")
+        if not isinstance(entries, dict):
+            entries = {}
+        if not (group or model or kind):
+            removed = len(entries)
+            entries = {}
+        else:
+            for k in list(entries.keys()):
+                ent = entries.get(k) or {}
+                if group and ent.get("group") != group:
+                    continue
+                if model and ent.get("model") != model:
+                    continue
+                if kind:
+                    lims = ent.get("limits") or {}
+                    if kind not in lims:
+                        continue
+                    lims.pop(kind, None)
+                    removed += 1
+                    if lims:
+                        ent["limits"] = lims
+                        entries[k] = ent
+                    else:
+                        entries.pop(k, None)
+                    continue
+                entries.pop(k, None)
+                removed += 1
+        _learned_save(entries)
+    _learned_cache["sig"] = None
+    if removed:
+        log("清空学到参考上限: 删除 %d 条 (group=%s model=%s kind=%s)",
+            removed, group or "*", model or "*", kind or "*")
+    return removed
+
+
+def _learned_limits(member):
+    """某成员学到值: {kind: {limit, source, param, at, observed, at_ts}}"""
+    g = (member.get("_group") or {}).get("name")
+    m = member.get("model")
+    ent = _learned_load().get(_learned_key(g, m)) or {}
+    lims = ent.get("limits") or {}
+    return {k: dict(v) for k, v in lims.items() if k in _REF_KINDS}
+
+
+def _merged_limits(member):
+    """生效上限 + 来源。返回 (limits{kind:int}, sources{kind:"manual"|"learned"|"none"})
+
+    手工三层任一显式写过某类(含显式 0=不限) -> 该类以手工为准, 学到值不参与。
+    """
+    manual, explicit = {}, set()
+    for src in (CFG.get("reference_limits"),
+                (member.get("_group") or {}).get("reference_limits"),
+                (member or {}).get("reference_limits")):
+        if not isinstance(src, dict):
+            continue
+        for k in _REF_KINDS:
+            if k not in src or src.get(k) is None:
+                continue
+            try:
+                v = int(src[k])
+            except (TypeError, ValueError):
+                continue
+            if v >= 0:
+                manual[k] = v
+                explicit.add(k)
+    limits = {k: manual.get(k, 0) for k in _REF_KINDS}
+    sources = {k: ("manual" if k in explicit else "none") for k in _REF_KINDS}
+    for k, rec in _learned_limits(member).items():
+        if k in explicit:
+            continue
+        limits[k] = int(rec.get("limit") or 0)
+        sources[k] = "learned"
+    return limits, sources
+
+
+# 400 错误体 -> (字段名, 类别)。结构化字段最可靠; 拿不到再退回 message 正则。
+_MAX_FIELDS = (("max_images", "images"), ("max_videos", "videos"),
+               ("max_audios", "audios"), ("max_audio", "audios"))
+_RE_MORE_THAN = re.compile(r"more than\s+(\d+)\s+item", re.I)
+_RE_CN_LIMIT = re.compile(r"(?:images|videos|audios|图片|视频|音频)[^\d]{0,12}"
+                          r"(?:cannot contain more than|不能超过|最多)\s*(\d+)", re.I)
+_KIND_WORDS = (("images", "images"), ("image", "images"), ("图片", "images"),
+               ("videos", "videos"), ("video", "videos"), ("视频", "videos"),
+               ("audios", "audios"), ("audio", "audios"), ("音频", "audios"))
+
+
+def _parse_ref_limit_error(body):
+    """从 400 错误体里抽出「哪类素材、上限多少」。抽不到返回 None。"""
+    if not body:
+        return None
+    try:
+        obj = json.loads(body)
+    except Exception:
+        obj = None
+    if isinstance(obj, dict):
+        # 错误体可能嵌一层: {"error": {...}} / {"data": {...}}
+        blobs = [obj, obj.get("data"), obj.get("error")]
+        if isinstance(obj.get("error"), dict):
+            blobs.append(obj["error"].get("data"))
+        for b in blobs:
+            if not isinstance(b, dict):
+                continue
+            for fld, kind in _MAX_FIELDS:
+                if fld in b:
+                    try:
+                        n = int(b.get(fld))
+                    except (TypeError, ValueError):
+                        continue
+                    if n >= 0:
+                        param = str(b.get("param") or "")
+                        return {"kind": kind, "limit": n, "field": fld,
+                                "param": param,
+                                "reason": str(b.get("message") or "")[:200]}
+        # 结构化字段没有 -> 看 message
+        msg = ""
+        for b in blobs:
+            if isinstance(b, dict) and b.get("message"):
+                msg = str(b["message"])
+                break
+        if msg:
+            m = _RE_MORE_THAN.search(msg)
+            if m:
+                low = msg.lower()
+                for w, kind in _KIND_WORDS:
+                    if w in low:
+                        return {"kind": kind, "limit": int(m.group(1)),
+                                "field": "message", "param": w,
+                                "reason": msg[:200]}
+    txt = body
+    m = _RE_CN_LIMIT.search(txt)
+    if m:
+        low = txt.lower()[:m.start() + 20]
+        for w, kind in _KIND_WORDS:
+            if w in low:
+                return {"kind": kind, "limit": int(m.group(1)),
+                        "field": "regex", "param": w, "reason": txt[:200]}
+    return None
+
+
+def _learn_from_error(member, status, body, sent=None):
+    """上游 4xx 明确报了某类素材上限 -> 落库, 下次自动截断。返回学到的 dict 或 None。"""
+    if not (400 <= int(status or 0) < 500):
+        return None
+    got = _parse_ref_limit_error(body)
+    if not got:
+        return None
+    g = (member.get("_group") or {}).get("name") or ""
+    model = member.get("model") or ""
+    key = _learned_key(g, model)
+    now = time.time()
+    sent_n = None
+    if isinstance(sent, dict):
+        for fld in ("images", "reference_images", "reference_videos",
+                    "audios", "reference_audios"):
+            v = sent.get(fld)
+            if isinstance(v, list):
+                sent_n = (sent_n or 0) + len(v)
+    rec = {"limit": got["limit"], "source": "upstream_error",
+           "at": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now)),
+           "at_ts": now, "param": got.get("param") or "",
+           "field": got.get("field") or "", "observed": sent_n,
+           "reason": got.get("reason") or ""}
+    try:
+        with _learned_lock:
+            try:
+                with open(LEARNED_PATH, "r", encoding="utf-8") as f:
+                    doc = json.load(f) or {}
+            except Exception:
+                doc = {}
+            entries = doc.get("entries")
+            if not isinstance(entries, dict):
+                entries = {}
+            ent = entries.get(key)
+            if not isinstance(ent, dict):
+                ent = {"group": g, "model": model, "limits": {}}
+            lims = ent.get("limits")
+            if not isinstance(lims, dict):
+                lims = {}
+            old = (lims.get(got["kind"]) or {}).get("limit")
+            lims[got["kind"]] = rec
+            ent["limits"] = lims
+            ent["group"], ent["model"] = g, model
+            entries[key] = ent
+            _learned_save(entries)
+    except Exception as e:
+        logw("学到参考上限落库失败(不影响本次请求): %r", e)
+        return None
+    if old == got["limit"]:
+        log("%s::%s 参考上限 %s=%d 再次确认(上游 %s 400)", g, model,
+            got["kind"], got["limit"], status)
+    else:
+        logw("%s::%s 学到参考上限 %s=%d (上游 %s, %s=%s, 本次发出 %s) —— "
+             "已落库 %s, 后续请求按此截断",
+             g, model, got["kind"], got["limit"], status,
+             got.get("field"), got["limit"],
+             sent_n if sent_n is not None else "-",
+             os.path.basename(LEARNED_PATH))
+    _learned_cache["sig"] = None
+    return got
+
+
 def _cap_reference_arrays(out, member):
     """把参考素材数组截到模型上限, 前 N 项保留(顺序即调用方优先级)。"""
-    lim = _reference_limits(member)
+    lim, srcs = _merged_limits(member)
     capped = {}
     # 数组字段 -> 上限类别。reference_images 与 images 同属"图片"预算。
     for key, kind in (("images", "images"),
@@ -327,18 +644,14 @@ def _cap_reference_arrays(out, member):
             continue
         dropped = len(arr) - cap
         out[key] = arr[:cap]
-        capped[key] = {"kept": cap, "dropped": dropped, "limit": cap}
-        logw("%s 超出模型参考上限(%d): %d -> %d, 丢弃 %d 项(保留前 %d 项)",
-             key, cap, len(arr), cap, dropped, cap)
+        capped[key] = {"kept": cap, "dropped": dropped, "limit": cap,
+                       "source": srcs.get(kind) or "none"}
+        logw("%s 超出模型参考上限(%d, 来源=%s): %d -> %d, 丢弃 %d 项(保留前 %d 项)",
+             key, cap, srcs.get(kind) or "none", len(arr), cap, dropped, cap)
     if capped:
         # 下划线前缀: 只做内部留痕, 发上游前由 _strip_internal 剥掉
         out["_eg_ref_capped"] = capped
     return out
-
-
-def _strip_internal(fwd):
-    """剥掉网关内部键(下划线前缀), 绝不发往上游。"""
-    return {k: v for k, v in (fwd or {}).items() if not str(k).startswith("_")}
 
 
 # ---------------------------------------------------------------- 参考图预处理
@@ -1254,6 +1567,11 @@ def submit_video(payload):
                 CD.set(mk, cd_sec, f"http {status}")
                 kind = "network_error"
 
+            # 4xx 里如果上游报了具体素材上限(max_images / max_videos / max_audios),
+            # 顺手落库: 下次同一 model 直接按这个数截断, 不再撞同一句 400。
+            if kind == "invalid_request":
+                _learn_from_error(m, status, body, fwd)
+
             if LOG:
                 LOG.warning("SUBMIT FAIL %s (%s, %s, %.2fs): %s",
                             mk, kind, status, cost, snippet)
@@ -1476,6 +1794,8 @@ def submit_video(payload):
                             else:
                                 _cd2, _err2 = se_cd, "network_error"
                             CD.set(mk, _cd2, f"retry {_err2} {rs2}")
+                            if _err2 == "invalid_request":
+                                _learn_from_error(m, rs2, body2, fwd2)
                             if LOG:
                                 LOG.warning("RETRY FAIL %s (%s, %s, %.2fs): %s",
                                             mk, _err2, rs2, cost2, _snip2)
@@ -2443,6 +2763,47 @@ def _eg_video_settings_post(h, ctx):
             continue
     h._send(200, {"ok": True, "component": "video",
                   "updated": updated, "reloaded": reloaded})
+
+
+@ROUTER.get("/admin/ref_limits", exact=True)
+def _eg_video_ref_limits(h, ctx):
+    """看一眼生效的参考上限与来源: 手工配置 / 撞错学到 / 无(不限)。"""
+    members = []
+    try:
+        groups = (CFG.get("groups") or [])
+    except Exception:
+        groups = []
+    learned = _learned_load(refresh=True)
+    for g in groups:
+        for m in (g.get("members") or []):
+            mm = dict(m)
+            mm["_group"] = g
+            lim, srcs = _merged_limits(mm)
+            members.append({"group": g.get("name"), "model": m.get("model"),
+                            "limits": {k: v for k, v in lim.items() if v},
+                            "sources": {k: v for k, v in srcs.items() if v != "none"},
+                            "configured": bool(m.get("reference_limits")
+                                               or g.get("reference_limits"))})
+    h._send(200, {"ok": True, "component": "video",
+                  "ttl_days": _learned_ttl_days(),
+                  "learned_path": LEARNED_PATH,
+                  "learned_entries": len(learned),
+                  "learned": learned,
+                  "members": members})
+
+
+@ROUTER.post("/admin/ref_limits/clear", exact=True)
+def _eg_video_ref_limits_clear(h, ctx):
+    """清掉学到值(上游放宽后卡旧值时的出口)。带 group/model/kind 只清一条, 空 body 全清。"""
+    body = h._read_body() or {}
+    try:
+        removed = _learned_clear(body.get("group") or "",
+                                 body.get("model") or "",
+                                 body.get("kind") or "")
+    except Exception as e:
+        h._send(500, {"ok": False, "component": "video", "error": "clear failed: %s" % e})
+        return
+    h._send(200, {"ok": True, "component": "video", "removed": removed})
 
 
 @ROUTER.post("/admin/shutdown", exact=True)
