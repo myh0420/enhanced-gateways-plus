@@ -51,8 +51,8 @@ for %%P in (%EG_LLM_PORT% %EG_IMAGE_PORT% %EG_VIDEO_PORT% %EG_TTS_PORT% %KOKORO_
   if not defined FOUND echo [i] port %%P not listening
 )
 
-rem stop the scheduled task so its auto-restart does not revive the panel
-schtasks /end /tn GatewaysControlPanel >nul 2>&1
+rem NOTE(2026-12-19): the legacy scheduled task GatewaysControlPanel (old project, :8899)
+rem was deleted; this file no longer ends it. Panel stop below is by port only.
 
 rem Close the LFM3 llama-server wrapper window too: killing the port only ends
 rem llama-server, the cmd /k wrapper would otherwise sit at its pause prompt.

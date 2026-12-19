@@ -50,8 +50,8 @@ if defined COMFY_PID (
     echo [i] ComfyUI not running on 8188
 )
 
-rem stop the scheduled task so its auto-restart does not revive the panel
-schtasks /end /tn GatewaysControlPanel >nul 2>&1
+rem NOTE(2026-12-19): the legacy scheduled task GatewaysControlPanel (old project, :8899)
+rem was deleted; this file no longer ends it. Panel stop below is by port only.
 
 rem Close the LFM3 llama-server wrapper window: killing the port only stops
 rem llama-server, the cmd /k wrapper would stay at its pause prompt.

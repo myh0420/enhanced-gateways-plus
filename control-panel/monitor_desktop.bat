@@ -15,7 +15,12 @@ set "URL=http://127.0.0.1:%EG_PANEL_PORT%"
 set "EDGE=C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
 
 echo [i] Ensuring control panel (%EG_PANEL_PORT%) is up ...
-powershell -NoProfile -Command "if(-not (Test-NetConnection -ComputerName 127.0.0.1 -Port %EG_PANEL_PORT% -WarningAction SilentlyContinue).TcpTestSucceeded){ try{ Start-Process schtasks -ArgumentList '/run','/tn','GatewaysControlPanel' -WindowStyle Hidden -ErrorAction Stop }catch{} ; Start-Sleep -Seconds 2 ; if(-not (Test-NetConnection -ComputerName 127.0.0.1 -Port %EG_PANEL_PORT% -WarningAction SilentlyContinue).TcpTestSucceeded){ Start-Process -FilePath '%CPBAT%' -WindowStyle Hidden } }"
+rem NOTE(2026-12-19): This used to fall back to `schtasks /run GatewaysControlPanel`.
+rem That task still pointed at the OLD project (E:\mayuh\AI\gateways\control-panel),
+rem so it brought up the legacy panel on :8899 (the 8787/8788/8789 era) whose three
+rem gateways all show offline -- easy to mistake for "everything is down".
+rem Keep this file 100% ASCII; only start OUR panel below (%EG_PANEL_PORT%).
+powershell -NoProfile -Command "if(-not (Test-NetConnection -ComputerName 127.0.0.1 -Port %EG_PANEL_PORT% -WarningAction SilentlyContinue).TcpTestSucceeded){ Start-Process -FilePath '%CPBAT%' -WindowStyle Hidden ; Start-Sleep -Seconds 2 }"
 
 echo [i] Waiting for monitor page (max 20s) ...
 powershell -NoProfile -Command "$n=0; while($n -lt 20 -and -not (Test-NetConnection -ComputerName 127.0.0.1 -Port %EG_PANEL_PORT% -WarningAction SilentlyContinue).TcpTestSucceeded){ Start-Sleep -Seconds 1; $n++ }"
